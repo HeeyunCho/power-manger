@@ -68,10 +68,13 @@ export function Tooltip({ text, children, position = "top" }: TooltipProps) {
               top: coords.top,
               left: coords.left,
               width: 224,
+              backgroundColor: "var(--tooltip-bg)",
+              borderColor: "var(--tooltip-border)",
+              color: "var(--tooltip-text)",
               transform:
                 coords.placement === "top" ? "translateY(-100%)" : "none",
             }}
-            className="pointer-events-none z-[100] rounded-lg border border-slate-700/80 bg-[#0f141d]/96 px-3 py-2 text-[11px] leading-relaxed text-slate-100 shadow-lg"
+            className="pointer-events-none z-[100] rounded-lg border px-3 py-2 text-[11px] leading-relaxed shadow-lg"
           >
             {text}
           </div>,
