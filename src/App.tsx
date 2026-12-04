@@ -35,18 +35,22 @@ export default function App() {
   const [autostart, setAutostart] = useState(false);
   const [targetsInput, setTargetsInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [savedTargets, setSavedTargets] = useState(false);
   const [appVersion, setAppVersion] = useState("0.1.0");
+  const [busyAction, setBusyAction] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     getVersion()
       .then(setAppVersion)
       .catch(() => {});
+
     invoke<EngineStatus>("get_status")
       .then((st) => {
         setStatus(st);
         setTargetsInput(st.config.agentTargets.join(", "));
       })
-      .catch(console.error);
+      .catch((err) => setErrorMsg(String(err)));
 
     isAutostartEnabled()
       .then(setAutostart)
@@ -64,10 +68,26 @@ export default function App() {
     };
   }, []);
 
+  // Keyboard ergonomics: Escape returns from Settings or hides popover
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (view === "settings") {
+        setView("main");
+      } else if (status?.config.trayVisible) {
+        invoke("hide_popover").catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view, status?.config.trayVisible]);
+
   const lang: Lang = status?.config.language === "ko" ? "ko" : "en";
   const t = translations[lang];
 
   const handleSelectMode = async (source: PowerSource, mode: PowerMode) => {
+    setBusyAction(true);
+    setErrorMsg(null);
     try {
       const updated = await invoke<EngineStatus>("set_power_mode", {
         source,
@@ -75,20 +95,26 @@ export default function App() {
       });
       setStatus(updated);
     } catch (err) {
-      console.error("Failed to set power mode:", err);
+      setErrorMsg(`${t.errorPrefix} ${String(err)}`);
+    } finally {
+      setBusyAction(false);
     }
   };
 
   const handlePatchSettings = async (patch: Record<string, unknown>) => {
+    setErrorMsg(null);
     try {
       const updated = await invoke<EngineStatus>("update_settings", { patch });
       setStatus(updated);
+      return true;
     } catch (err) {
-      console.error("Failed to update settings:", err);
+      setErrorMsg(`${t.errorPrefix} ${String(err)}`);
+      return false;
     }
   };
 
   const handleToggleAutostart = async () => {
+    setErrorMsg(null);
     try {
       if (autostart) {
         await disableAutostart();
@@ -98,16 +124,20 @@ export default function App() {
         setAutostart(true);
       }
     } catch (err) {
-      console.error("Failed to toggle autostart:", err);
+      setErrorMsg(`${t.errorPrefix} ${String(err)}`);
     }
   };
 
-  const handleSaveTargets = () => {
+  const handleSaveTargets = async () => {
     const parsed = targetsInput
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    handlePatchSettings({ agentTargets: parsed });
+    const ok = await handlePatchSettings({ agentTargets: parsed });
+    if (ok) {
+      setSavedTargets(true);
+      setTimeout(() => setSavedTargets(false), 1500);
+    }
   };
 
   const handleCopyHook = () => {
@@ -119,14 +149,22 @@ export default function App() {
   };
 
   const handleCancelCountdown = async () => {
-    const updated = await invoke<EngineStatus>("cancel_sleep_countdown");
-    setStatus(updated);
+    try {
+      const updated = await invoke<EngineStatus>("cancel_sleep_countdown");
+      setStatus(updated);
+    } catch (err) {
+      setErrorMsg(`${t.errorPrefix} ${String(err)}`);
+    }
   };
 
+  // Skeleton loading state (no spinner in middle of content)
   if (!status) {
     return (
-      <div className="instrument-shell flex h-screen w-screen items-center justify-center rounded-2xl text-xs font-mono-tech text-slate-400">
-        INITIALIZING POWER ENGINE...
+      <div className="instrument-shell flex h-screen w-screen flex-col gap-4 rounded-2xl p-4">
+        <div className="h-7 w-40 rounded-md bg-slate-500/15" />
+        <div className="recessed-bay h-14 rounded-xl" />
+        <div className="switch-track h-16 rounded-xl" />
+        <div className="switch-track h-16 rounded-xl" />
       </div>
     );
   }
@@ -139,27 +177,27 @@ export default function App() {
       return (
         <div className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="led-pulse h-2 w-2 shrink-0 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" />
+            <span className="led-pulse h-2 w-2 shrink-0 rounded-full bg-amber-400" />
             <div>
               <div className="flex items-center gap-1.5 text-xs font-semibold">
                 <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
                 <span>
                   {t.statusCountdown}{" "}
-                  <span className="font-mono-tech text-amber-400">
+                  <span className="font-data text-amber-400">
                     {status.sleepCountdownSecs}
                     {t.seconds}
                   </span>
                 </span>
               </div>
-              <div className="mt-0.5 font-mono-tech text-[10px] text-[var(--text-muted)]">
-                AUTO-SLEEP ARMED · LID / IDLE GATE
+              <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                {t.lidProtected}
               </div>
             </div>
           </div>
           <button
             type="button"
             onClick={handleCancelCountdown}
-            className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/25"
+            className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/25 active:translate-y-[0.5px]"
           >
             {t.cancelSleep}
           </button>
@@ -169,11 +207,11 @@ export default function App() {
 
     const ledColor = status.isKeepingAwake
       ? status.activeMode === "always_on"
-        ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)] led-pulse"
-        : "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.75)] led-pulse"
+        ? "bg-emerald-400 led-pulse"
+        : "bg-sky-400 led-pulse"
       : status.activeMode === "agent_aware"
-        ? "bg-sky-400/60"
-        : "bg-slate-500/70";
+        ? "bg-sky-400/70"
+        : "bg-slate-400/70";
 
     const headline = status.isKeepingAwake
       ? status.activeMode === "always_on"
@@ -183,31 +221,35 @@ export default function App() {
         ? t.statusArmed
         : t.statusDefault;
 
-    const subline = status.isKeepingAwake
-      ? `${status.lidOverrideActive ? t.lidProtected : t.screenNormal} · ${t.screenNormal}`
-      : t.screenNormal;
+    const subline =
+      status.isKeepingAwake && status.lidOverrideActive
+        ? `${t.lidProtected} · ${t.screenNormal}`
+        : t.screenNormal;
 
     return (
       <div className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex min-w-0 items-center gap-2.5">
           <span className={`h-2 w-2 shrink-0 rounded-full ${ledColor}`} />
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold tracking-tight">
               {headline}
             </div>
-            <div className="mt-0.5 truncate font-mono-tech text-[10px] text-[var(--text-muted)]">
+            <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
               {subline}
             </div>
           </div>
         </div>
         {status.batteryPercent !== null && (
-          <div className="ml-2 flex shrink-0 flex-col items-end">
-            <span className="font-mono-tech text-xs font-semibold">
+          <div className="ml-3 flex shrink-0 flex-col items-end">
+            <span className="font-data text-xs font-semibold">
               {status.batteryPercent}%
             </span>
-            <div className="mt-1 h-1 w-10 overflow-hidden rounded-full bg-slate-500/20">
+            <div
+              className="mt-1 h-1 w-10 overflow-hidden rounded-full bg-slate-500/20"
+              aria-hidden="true"
+            >
               <div
-                className={`h-full rounded-full ${
+                className={`h-full rounded-full transition-[width] duration-200 ${
                   status.batteryPercent <= status.config.batterySafetyFloor
                     ? "bg-rose-400"
                     : isAc
@@ -224,7 +266,6 @@ export default function App() {
   };
 
   const renderChannelRow = (
-    indexLabel: string,
     source: PowerSource,
     title: string,
     sectionTip: string,
@@ -237,7 +278,6 @@ export default function App() {
       tip: string;
       icon: typeof Bot;
       dotColor: string;
-      align: "left" | "center" | "right";
     }[] = [
       {
         id: "agent_aware",
@@ -245,7 +285,6 @@ export default function App() {
         tip: t.tipAgentAware,
         icon: Bot,
         dotColor: "bg-sky-400",
-        align: "left",
       },
       {
         id: "always_on",
@@ -253,7 +292,6 @@ export default function App() {
         tip: t.tipAlwaysOn,
         icon: Zap,
         dotColor: "bg-emerald-400",
-        align: "center",
       },
       {
         id: "default",
@@ -261,18 +299,14 @@ export default function App() {
         tip: t.tipDefault,
         icon: Moon,
         dotColor: "bg-slate-400",
-        align: "right",
       },
     ];
 
     return (
       <section className="space-y-2">
         <div className="flex items-center justify-between px-0.5">
-          <Tooltip text={sectionTip} align="left">
+          <Tooltip text={sectionTip}>
             <div className="flex cursor-help items-center gap-2 leading-none">
-              <span className="font-mono-tech text-[10px] font-medium text-[var(--text-muted)]">
-                {indexLabel}
-              </span>
               {source === "ac" ? (
                 <Plug className="h-3.5 w-3.5 text-sky-400" />
               ) : (
@@ -285,25 +319,32 @@ export default function App() {
           </Tooltip>
 
           {isCurrentSource ? (
-            <span className="inline-flex items-center gap-1.5 font-mono-tech text-[10px] font-semibold tracking-wider text-sky-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--accent-sky)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-sky)]" />
               {t.activeBadge}
             </span>
           ) : (
-            <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
-              STANDBY
+            <span className="text-[11px] text-[var(--text-muted)]">
+              {t.standbyBadge}
             </span>
           )}
         </div>
 
-        <div className="switch-track grid grid-cols-3 gap-1 rounded-xl p-1">
+        <div
+          role="radiogroup"
+          aria-label={title}
+          className="switch-track grid grid-cols-3 gap-1 rounded-xl p-1"
+        >
           {modes.map((m) => {
             const Icon = m.icon;
             const active = selectedMode === m.id;
             return (
-              <Tooltip key={m.id} text={m.tip} align={m.align}>
+              <Tooltip key={m.id} text={m.tip}>
                 <button
                   type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={busyAction}
                   data-active={active}
                   onClick={() => handleSelectMode(source, m.id)}
                   className="tactile-switch relative flex w-full flex-col items-center justify-center gap-1 rounded-lg px-2 py-2.5 text-[11px] font-medium leading-tight"
@@ -336,7 +377,7 @@ export default function App() {
           data-tauri-drag-region
         >
           <div className="recessed-bay flex h-6 w-6 items-center justify-center rounded-md">
-            <Power className="h-3.5 w-3.5 text-sky-400" />
+            <Power className="h-3.5 w-3.5 text-[var(--accent-sky)]" />
           </div>
           <div className="flex items-center gap-2" data-tauri-drag-region>
             <span
@@ -345,11 +386,11 @@ export default function App() {
             >
               {t.appTitle}
             </span>
-            <span className="font-mono-tech flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+            <span className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
               {isAc ? (
-                <BatteryCharging className="h-3 w-3 text-sky-400" />
+                <BatteryCharging className="h-3 w-3 text-[var(--accent-sky)]" />
               ) : (
-                <Battery className="h-3 w-3 text-emerald-400" />
+                <Battery className="h-3 w-3 text-[var(--accent-emerald)]" />
               )}
               {isAc ? t.acShort : t.dcShort}
             </span>
@@ -359,15 +400,14 @@ export default function App() {
         <div className="flex items-center gap-1">
           <Tooltip
             text={trayVisible ? t.tipTrayToggleOn : t.tipTrayToggleOff}
-            align="right"
             position="bottom"
           >
             <button
               type="button"
               onClick={() => handlePatchSettings({ trayVisible: !trayVisible })}
-              className={`rounded-md p-1.5 transition-colors duration-150 ${
+              className={`rounded-md p-1.5 transition-colors duration-150 active:translate-y-[0.5px] ${
                 trayVisible
-                  ? "text-sky-400 hover:bg-sky-400/10"
+                  ? "text-[var(--accent-sky)] hover:bg-sky-400/10"
                   : "text-[var(--text-muted)] hover:bg-slate-500/15"
               }`}
               aria-label="Toggle tray icon"
@@ -380,13 +420,13 @@ export default function App() {
             </button>
           </Tooltip>
 
-          <Tooltip text={t.tipLanguage} align="right" position="bottom">
+          <Tooltip text={t.tipLanguage} position="bottom">
             <button
               type="button"
               onClick={() =>
                 handlePatchSettings({ language: lang === "en" ? "ko" : "en" })
               }
-              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)]"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:translate-y-[0.5px]"
               aria-label="Switch language"
             >
               <Languages className="h-3.5 w-3.5" />
@@ -395,14 +435,13 @@ export default function App() {
 
           <Tooltip
             text={view === "main" ? t.tipSettings : t.tipBack}
-            align="right"
             position="bottom"
           >
             <button
               type="button"
               onClick={() => setView(view === "main" ? "settings" : "main")}
-              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)]"
-              aria-label="Settings"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:translate-y-[0.5px]"
+              aria-label={view === "main" ? t.settingsTitle : t.tipBack}
             >
               {view === "main" ? (
                 <Settings className="h-3.5 w-3.5" />
@@ -416,14 +455,31 @@ export default function App() {
             <button
               type="button"
               onClick={() => invoke("hide_popover")}
-              className="rounded-md p-1.5 text-[var(--text-muted)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)]"
-              aria-label="Hide"
+              className="rounded-md p-1.5 text-[var(--text-muted)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:translate-y-[0.5px]"
+              aria-label="Hide window"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
       </header>
+
+      {/* Inline error banner (only shown on real Tauri invoke failure) */}
+      {errorMsg && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/12 px-3 py-2 text-[11px] text-rose-400"
+        >
+          <span className="truncate">{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="shrink-0 font-semibold hover:underline"
+          >
+            {t.dismissLabel}
+          </button>
+        </div>
+      )}
 
       {/* Body */}
       <main className="flex-1 space-y-4 overflow-y-auto p-4">
@@ -432,7 +488,6 @@ export default function App() {
             {renderTelemetryBay()}
 
             {renderChannelRow(
-              "01",
               "ac",
               t.pluggedIn,
               t.tipAcSection,
@@ -443,7 +498,6 @@ export default function App() {
             <div className="border-t border-[var(--hairline)]" />
 
             {renderChannelRow(
-              "02",
               "dc",
               t.onBattery,
               t.tipDcSection,
@@ -453,20 +507,20 @@ export default function App() {
 
             <div className="border-t border-[var(--hairline)]" />
 
-            {/* Quiet Monospaced Agent Rail */}
+            {/* Agent Activity Strip */}
             <section className="space-y-2">
               <div className="flex items-center justify-between px-0.5 leading-none">
-                <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
                   {t.agentsTitle}
                 </span>
-                <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
+                <span className="font-data text-[11px] text-[var(--text-muted)]">
                   {status.busyAgents.length} {t.busyLabel}
                 </span>
               </div>
 
               {status.busyAgents.length === 0 &&
               status.idleAgents.length === 0 ? (
-                <p className="px-0.5 font-mono-tech text-[11px] text-[var(--text-muted)]">
+                <p className="px-0.5 text-[11px] text-[var(--text-muted)]">
                   {t.noAgents}
                 </p>
               ) : (
@@ -474,12 +528,12 @@ export default function App() {
                   {status.busyAgents.map((a, idx) => (
                     <span
                       key={`b-${a.pid}-${idx}`}
-                      className="recessed-bay font-mono-tech inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-medium text-[var(--text-primary)]"
+                      className="recessed-bay inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-primary)]"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
-                      {a.name}
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-sky)]" />
+                      <span>{a.name}</span>
                       {a.source === "process" ? (
-                        <span className="text-[var(--text-muted)]">
+                        <span className="font-data text-[10px] text-[var(--text-muted)]">
                           {a.cpuPercent}%
                         </span>
                       ) : null}
@@ -488,7 +542,7 @@ export default function App() {
                   {status.idleAgents.map((a, idx) => (
                     <span
                       key={`i-${a.pid}-${idx}`}
-                      className="font-mono-tech inline-flex items-center gap-1.5 rounded-md border border-[var(--hairline)] px-2 py-1 text-[10px] text-[var(--text-muted)]"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[var(--hairline)] px-2 py-1 text-[11px] text-[var(--text-muted)]"
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-slate-500/60" />
                       {a.name} · {t.idleLabel}
@@ -501,10 +555,10 @@ export default function App() {
         ) : (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
                 {t.settingsTitle}
               </span>
-              <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
+              <span className="font-data text-[11px] text-[var(--text-muted)]">
                 v{appVersion}
               </span>
             </div>
@@ -514,7 +568,7 @@ export default function App() {
               <div className="flex items-center justify-between px-3 py-2.5">
                 <div className="pr-3">
                   <div className="text-xs font-semibold">{t.trayIconLabel}</div>
-                  <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                  <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                     {t.trayIconDesc}
                   </div>
                 </div>
@@ -542,7 +596,7 @@ export default function App() {
                   <div className="text-xs font-semibold">
                     {t.autostartLabel}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                  <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                     {t.autostartDesc}
                   </div>
                 </div>
@@ -568,12 +622,12 @@ export default function App() {
             <div className="recessed-bay space-y-3 rounded-xl p-3">
               <div>
                 <div className="mb-1.5 flex items-center justify-between leading-none">
-                  <Tooltip text={t.graceTip} align="left">
+                  <Tooltip text={t.graceTip}>
                     <span className="cursor-help text-xs font-semibold">
                       {t.graceLabel}
                     </span>
                   </Tooltip>
-                  <span className="font-mono-tech text-xs font-semibold text-sky-400">
+                  <span className="font-data text-xs font-semibold text-[var(--accent-sky)]">
                     {status.config.gracePeriodSecs}
                     {t.seconds}
                   </span>
@@ -595,12 +649,12 @@ export default function App() {
 
               <div className="border-t border-[var(--hairline)] pt-3">
                 <div className="mb-1.5 flex items-center justify-between leading-none">
-                  <Tooltip text={t.batteryFloorTip} align="left">
+                  <Tooltip text={t.batteryFloorTip}>
                     <span className="cursor-help text-xs font-semibold">
                       {t.batteryFloorLabel}
                     </span>
                   </Tooltip>
-                  <span className="font-mono-tech text-xs font-semibold text-emerald-400">
+                  <span className="font-data text-xs font-semibold text-[var(--accent-emerald)]">
                     {status.config.batterySafetyFloor}%
                   </span>
                 </div>
@@ -622,24 +676,34 @@ export default function App() {
 
             {/* Watched Agent Processes */}
             <div className="space-y-1.5">
-              <Tooltip text={t.targetsTip} align="left">
-                <label className="block cursor-help text-xs font-semibold">
+              <Tooltip text={t.targetsTip}>
+                <label
+                  htmlFor="agent-targets-input"
+                  className="block cursor-help text-xs font-semibold"
+                >
                   {t.targetsLabel}
                 </label>
               </Tooltip>
               <div className="flex gap-2">
                 <input
+                  id="agent-targets-input"
                   type="text"
                   value={targetsInput}
                   onChange={(e) => setTargetsInput(e.target.value)}
-                  className="recessed-bay font-mono-tech h-9 flex-1 rounded-lg px-2.5 text-xs outline-none"
+                  className="recessed-bay font-data h-9 flex-1 rounded-lg px-2.5 text-xs outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleSaveTargets}
-                  className="h-9 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-400 transition-colors duration-150 hover:bg-sky-500/25"
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-[var(--accent-sky)] transition-colors duration-150 hover:bg-sky-500/25 active:translate-y-[0.5px]"
                 >
-                  {t.saveTargets}
+                  {savedTargets ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" /> {t.savedLabel}
+                    </>
+                  ) : (
+                    t.saveTargets
+                  )}
                 </button>
               </div>
             </div>
@@ -647,7 +711,7 @@ export default function App() {
             {/* Hook Endpoint */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between leading-none">
-                <Tooltip text={t.hookTip} align="left">
+                <Tooltip text={t.hookTip}>
                   <span className="cursor-help text-xs font-semibold">
                     {t.hookLabel}
                   </span>
@@ -655,7 +719,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleCopyHook}
-                  className="font-mono-tech inline-flex items-center gap-1 text-[10px] font-medium text-sky-400 hover:underline"
+                  className="font-data inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-sky)] hover:underline"
                 >
                   {copied ? (
                     <>
@@ -668,7 +732,7 @@ export default function App() {
                   )}
                 </button>
               </div>
-              <code className="recessed-bay font-mono-tech block rounded-lg px-2.5 py-2 text-[10px] text-[var(--text-secondary)]">
+              <code className="recessed-bay font-data block rounded-lg px-2.5 py-2 text-[11px] text-[var(--text-secondary)]">
                 http://127.0.0.1:{status.config.hookPort}/agent/start|end
               </code>
             </div>
@@ -677,7 +741,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => invoke("quit_app")}
-              className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 py-2.5 text-xs font-semibold text-rose-400 transition-colors duration-150 hover:bg-rose-500/20"
+              className="w-full rounded-xl border border-rose-500/35 bg-rose-500/10 py-2.5 text-xs font-semibold text-rose-400 transition-colors duration-150 hover:bg-rose-500/20 active:translate-y-[0.5px]"
             >
               {t.quitApp}
             </button>

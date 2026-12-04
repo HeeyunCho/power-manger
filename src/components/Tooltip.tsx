@@ -1,47 +1,82 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 interface TooltipProps {
   text: string;
   children: React.ReactNode;
-  align?: "center" | "left" | "right";
   position?: "top" | "bottom";
 }
 
-export function Tooltip({
-  text,
-  children,
-  align = "center",
-  position = "top",
-}: TooltipProps) {
+interface Coords {
+  top: number;
+  left: number;
+  placement: "top" | "bottom";
+}
+
+export function Tooltip({ text, children, position = "top" }: TooltipProps) {
+  const triggerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<Coords | null>(null);
 
-  const alignClass =
-    align === "left"
-      ? "left-0"
-      : align === "right"
-        ? "right-0"
-        : "left-1/2 -translate-x-1/2";
+  useEffect(() => {
+    if (!open || !triggerRef.current) return;
 
-  const posClass =
-    position === "bottom" ? "top-full mt-2" : "bottom-full mb-2";
+    const updatePosition = () => {
+      const el = triggerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const tooltipW = 224;
+      const margin = 10;
+      const vw = window.innerWidth;
+
+      let left = rect.left + rect.width / 2 - tooltipW / 2;
+      left = Math.max(margin, Math.min(left, vw - tooltipW - margin));
+
+      let placement = position;
+      if (position === "top" && rect.top < 72) {
+        placement = "bottom";
+      } else if (position === "bottom" && window.innerHeight - rect.bottom < 72) {
+        placement = "top";
+      }
+
+      const top = placement === "top" ? rect.top - 8 : rect.bottom + 8;
+      setCoords({ top, left, placement });
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [open, position]);
 
   return (
     <div
-      className="relative inline-flex"
+      ref={triggerRef}
+      className="inline-flex"
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
       onFocus={() => setOpen(true)}
       onBlur={() => setOpen(false)}
     >
       {children}
-      {open && (
-        <div
-          role="tooltip"
-          className={`pointer-events-none absolute z-50 ${posClass} ${alignClass} w-56 rounded-lg border border-slate-700/80 bg-[#0f141d]/96 px-3 py-2 text-[11px] leading-relaxed text-slate-200 shadow-xl backdrop-blur-md`}
-        >
-          {text}
-        </div>
-      )}
+      {open &&
+        coords &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              width: 224,
+              transform:
+                coords.placement === "top" ? "translateY(-100%)" : "none",
+            }}
+            className="pointer-events-none z-[100] rounded-lg border border-slate-700/80 bg-[#0f141d]/96 px-3 py-2 text-[11px] leading-relaxed text-slate-100 shadow-lg"
+          >
+            {text}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
