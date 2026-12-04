@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -34,8 +35,12 @@ export default function App() {
   const [autostart, setAutostart] = useState(false);
   const [targetsInput, setTargetsInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [appVersion, setAppVersion] = useState("0.1.0");
 
   useEffect(() => {
+    getVersion()
+      .then(setAppVersion)
+      .catch(() => {});
     invoke<EngineStatus>("get_status")
       .then((st) => {
         setStatus(st);
@@ -498,6 +503,9 @@ export default function App() {
             <div className="flex items-center justify-between">
               <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 {t.settingsTitle}
+              </span>
+              <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
+                v{appVersion}
               </span>
             </div>
 

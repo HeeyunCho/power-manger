@@ -77,9 +77,13 @@ Invoke-RestMethod -Uri "http://127.0.0.1:47831/status"
 - **Backend**: Rust + [Tauri v2](https://v2.tauri.app/) (`windows-sys`, `sysinfo`, `tokio`)
 - **Frontend**: React 19 + TypeScript + Tailwind CSS v4 + Lucide Icons
 
-## Testing
+## Testing & Releases
 
 ```powershell
 pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
+
+# Bump version across package.json, tauri.conf.json, and Cargo.toml:
+pnpm bump patch        # 0.1.0 -> 0.1.1
+pnpm bump minor --tag  # bump, commit, and tag v0.2.0 (triggers GitHub Release workflow)
 ```
