@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import {
+  enable as enableAutostart,
+  disable as disableAutostart,
+  isEnabled as isAutostartEnabled,
+} from "@tauri-apps/plugin-autostart";
+import {
+  ArrowLeft,
   Battery,
   BatteryCharging,
   Bot,
@@ -18,7 +23,6 @@ import {
   ShieldAlert,
   X,
   Zap,
-  ArrowLeft,
 } from "lucide-react";
 import { Tooltip } from "./components/Tooltip";
 import { translations, type Lang } from "./i18n";
@@ -43,9 +47,12 @@ export default function App() {
       .then(setAutostart)
       .catch(() => {});
 
-    const unlistenPromise = listen<EngineStatus>("power-status-updated", (event) => {
-      setStatus(event.payload);
-    });
+    const unlistenPromise = listen<EngineStatus>(
+      "power-status-updated",
+      (event) => {
+        setStatus(event.payload);
+      }
+    );
 
     return () => {
       unlistenPromise.then((fn) => fn());
@@ -57,7 +64,10 @@ export default function App() {
 
   const handleSelectMode = async (source: PowerSource, mode: PowerMode) => {
     try {
-      const updated = await invoke<EngineStatus>("set_power_mode", { source, mode });
+      const updated = await invoke<EngineStatus>("set_power_mode", {
+        source,
+        mode,
+      });
       setStatus(updated);
     } catch (err) {
       console.error("Failed to set power mode:", err);
@@ -110,8 +120,8 @@ export default function App() {
 
   if (!status) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center rounded-2xl border border-slate-200/80 bg-white/95 text-xs text-slate-500 dark:border-slate-700/80 dark:bg-slate-900/95 dark:text-slate-400">
-        Loading Power Manager...
+      <div className="instrument-shell flex h-screen w-screen items-center justify-center rounded-2xl text-xs font-mono-tech text-slate-400">
+        INITIALIZING POWER ENGINE...
       </div>
     );
   }
@@ -119,23 +129,32 @@ export default function App() {
   const isAc = status.powerSource === "ac";
   const trayVisible = status.config.trayVisible;
 
-  const renderStatusBanner = () => {
+  const renderTelemetryBay = () => {
     if (status.sleepCountdownSecs !== null) {
       return (
-        <div className="flex items-center justify-between rounded-xl border border-amber-400/50 bg-amber-50/90 px-3 py-2 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200">
-          <div className="flex items-center gap-2 text-xs font-medium">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
-            <span>
-              {t.statusCountdown}{" "}
-              <strong className="tabular-nums">
-                {status.sleepCountdownSecs}
-                {t.seconds}
-              </strong>
-            </span>
+        <div className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3">
+          <div className="flex items-center gap-2.5">
+            <span className="led-pulse h-2 w-2 shrink-0 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" />
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+                <span>
+                  {t.statusCountdown}{" "}
+                  <span className="font-mono-tech text-amber-400">
+                    {status.sleepCountdownSecs}
+                    {t.seconds}
+                  </span>
+                </span>
+              </div>
+              <div className="mt-0.5 font-mono-tech text-[10px] text-[var(--text-muted)]">
+                AUTO-SLEEP ARMED · LID / IDLE GATE
+              </div>
+            </div>
           </div>
           <button
+            type="button"
             onClick={handleCancelCountdown}
-            className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-500/30 dark:text-amber-100"
+            className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/25"
           >
             {t.cancelSleep}
           </button>
@@ -143,58 +162,64 @@ export default function App() {
       );
     }
 
-    if (status.isKeepingAwake) {
-      const isAlways = status.activeMode === "always_on";
-      return (
-        <div
-          className={`flex items-center justify-between rounded-xl border px-3 py-2 ${
-            isAlways
-              ? "border-emerald-400/50 bg-emerald-50/80 text-emerald-950 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-200"
-              : "border-sky-400/50 bg-sky-50/80 text-sky-950 dark:border-sky-500/40 dark:bg-sky-950/40 dark:text-sky-200"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2.5 w-2.5">
-              <span
-                className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
-                  isAlways ? "bg-emerald-400" : "bg-sky-400"
-                }`}
-              />
-              <span
-                className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
-                  isAlways ? "bg-emerald-500" : "bg-sky-500"
-                }`}
-              />
-            </span>
-            <div>
-              <div className="text-xs font-semibold">
-                {isAlways ? t.statusAwakeAlways : t.statusAwakeAgent}
-              </div>
-              <div className="text-[10px] opacity-75">
-                {status.lidOverrideActive ? t.lidProtected : t.screenNormal} · {t.screenNormal}
-              </div>
+    const ledColor = status.isKeepingAwake
+      ? status.activeMode === "always_on"
+        ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)] led-pulse"
+        : "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.75)] led-pulse"
+      : status.activeMode === "agent_aware"
+        ? "bg-sky-400/60"
+        : "bg-slate-500/70";
+
+    const headline = status.isKeepingAwake
+      ? status.activeMode === "always_on"
+        ? t.statusAwakeAlways
+        : t.statusAwakeAgent
+      : status.activeMode === "agent_aware"
+        ? t.statusArmed
+        : t.statusDefault;
+
+    const subline = status.isKeepingAwake
+      ? `${status.lidOverrideActive ? t.lidProtected : t.screenNormal} · ${t.screenNormal}`
+      : t.screenNormal;
+
+    return (
+      <div className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${ledColor}`} />
+          <div className="min-w-0">
+            <div className="truncate text-xs font-semibold tracking-tight">
+              {headline}
+            </div>
+            <div className="mt-0.5 truncate font-mono-tech text-[10px] text-[var(--text-muted)]">
+              {subline}
             </div>
           </div>
         </div>
-      );
-    }
-
-    const isArmed = status.activeMode === "agent_aware";
-    return (
-      <div className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-100/70 px-3 py-2 text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
-        <span
-          className={`h-2 w-2 rounded-full ${
-            isArmed ? "bg-sky-400" : "bg-slate-400 dark:bg-slate-500"
-          }`}
-        />
-        <span className="text-xs font-medium">
-          {isArmed ? t.statusArmed : t.statusDefault}
-        </span>
+        {status.batteryPercent !== null && (
+          <div className="ml-2 flex shrink-0 flex-col items-end">
+            <span className="font-mono-tech text-xs font-semibold">
+              {status.batteryPercent}%
+            </span>
+            <div className="mt-1 h-1 w-10 overflow-hidden rounded-full bg-slate-500/20">
+              <div
+                className={`h-full rounded-full ${
+                  status.batteryPercent <= status.config.batterySafetyFloor
+                    ? "bg-rose-400"
+                    : isAc
+                      ? "bg-sky-400"
+                      : "bg-emerald-400"
+                }`}
+                style={{ width: `${status.batteryPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     );
   };
 
-  const renderProfileCard = (
+  const renderChannelRow = (
+    indexLabel: string,
     source: PowerSource,
     title: string,
     sectionTip: string,
@@ -206,7 +231,7 @@ export default function App() {
       label: string;
       tip: string;
       icon: typeof Bot;
-      activeClass: string;
+      dotColor: string;
       align: "left" | "center" | "right";
     }[] = [
       {
@@ -214,8 +239,7 @@ export default function App() {
         label: t.modeAgentAware,
         tip: t.tipAgentAware,
         icon: Bot,
-        activeClass:
-          "border-sky-500 bg-sky-500 text-white shadow-sm shadow-sky-500/25",
+        dotColor: "bg-sky-400",
         align: "left",
       },
       {
@@ -223,8 +247,7 @@ export default function App() {
         label: t.modeAlwaysOn,
         tip: t.tipAlwaysOn,
         icon: Zap,
-        activeClass:
-          "border-emerald-500 bg-emerald-500 text-white shadow-sm shadow-emerald-500/25",
+        dotColor: "bg-emerald-400",
         align: "center",
       },
       {
@@ -232,41 +255,43 @@ export default function App() {
         label: t.modeDefault,
         tip: t.tipDefault,
         icon: Moon,
-        activeClass:
-          "border-slate-700 bg-slate-800 text-white dark:border-slate-200 dark:bg-slate-100 dark:text-slate-900",
+        dotColor: "bg-slate-400",
         align: "right",
       },
     ];
 
     return (
-      <section
-        className={`rounded-xl border p-3 transition-colors ${
-          isCurrentSource
-            ? "border-sky-300/80 bg-white shadow-sm dark:border-sky-500/40 dark:bg-slate-900/90"
-            : "border-slate-200/80 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/50"
-        }`}
-      >
-        <div className="mb-2.5 flex items-center justify-between">
+      <section className="space-y-2">
+        <div className="flex items-center justify-between px-0.5">
           <Tooltip text={sectionTip} align="left">
-            <div className="flex cursor-help items-center gap-1.5">
+            <div className="flex cursor-help items-center gap-2 leading-none">
+              <span className="font-mono-tech text-[10px] font-medium text-[var(--text-muted)]">
+                {indexLabel}
+              </span>
               {source === "ac" ? (
-                <Plug className="h-3.5 w-3.5 text-sky-500" />
+                <Plug className="h-3.5 w-3.5 text-sky-400" />
               ) : (
-                <Battery className="h-3.5 w-3.5 text-emerald-500" />
+                <Battery className="h-3.5 w-3.5 text-emerald-400" />
               )}
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+              <span className="text-xs font-semibold tracking-tight">
                 {title}
               </span>
             </div>
           </Tooltip>
-          {isCurrentSource && (
-            <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-sky-600 dark:text-sky-400">
+
+          {isCurrentSource ? (
+            <span className="inline-flex items-center gap-1.5 font-mono-tech text-[10px] font-semibold tracking-wider text-sky-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
               {t.activeBadge}
+            </span>
+          ) : (
+            <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
+              STANDBY
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="switch-track grid grid-cols-3 gap-1 rounded-xl p-1">
           {modes.map((m) => {
             const Icon = m.icon;
             const active = selectedMode === m.id;
@@ -274,13 +299,15 @@ export default function App() {
               <Tooltip key={m.id} text={m.tip} align={m.align}>
                 <button
                   type="button"
+                  data-active={active}
                   onClick={() => handleSelectMode(source, m.id)}
-                  className={`flex w-full flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-[11px] font-medium transition-all ${
-                    active
-                      ? m.activeClass
-                      : "border-slate-200/80 bg-white/80 text-slate-600 hover:border-slate-300 hover:bg-slate-100/80 dark:border-slate-700/80 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800"
-                  }`}
+                  className="tactile-switch relative flex w-full flex-col items-center justify-center gap-1 rounded-lg px-2 py-2.5 text-[11px] font-medium leading-tight"
                 >
+                  <span
+                    className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full transition-opacity duration-150 ${
+                      active ? `${m.dotColor} opacity-100` : "opacity-0"
+                    }`}
+                  />
                   <Icon className="h-3.5 w-3.5" />
                   <span className="truncate">{m.label}</span>
                 </button>
@@ -293,28 +320,35 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50/95 text-slate-900 shadow-2xl backdrop-blur-xl dark:border-slate-700/80 dark:bg-slate-950/95 dark:text-slate-100">
-      {/* Header */}
+    <div className="instrument-shell flex h-screen w-screen flex-col overflow-hidden rounded-2xl">
+      {/* Top Chrome Bar */}
       <header
         data-tauri-drag-region
-        className="flex items-center justify-between border-b border-slate-200/80 bg-white/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/80"
+        className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-3"
       >
-        <div className="flex items-center gap-2" data-tauri-drag-region>
-          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-slate-900 text-sky-400 dark:bg-sky-500/20">
-            <Power className="h-3.5 w-3.5" />
+        <div
+          className="flex items-center gap-2.5 leading-none"
+          data-tauri-drag-region
+        >
+          <div className="recessed-bay flex h-6 w-6 items-center justify-center rounded-md">
+            <Power className="h-3.5 w-3.5 text-sky-400" />
           </div>
-          <span className="text-xs font-bold tracking-tight" data-tauri-drag-region>
-            {t.appTitle}
-          </span>
-          <span className="flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            {isAc ? (
-              <BatteryCharging className="h-3 w-3 text-sky-500" />
-            ) : (
-              <Battery className="h-3 w-3 text-emerald-500" />
-            )}
-            {isAc ? t.acShort : t.dcShort}
-            {status.batteryPercent !== null ? ` · ${status.batteryPercent}%` : ""}
-          </span>
+          <div className="flex items-center gap-2" data-tauri-drag-region>
+            <span
+              className="text-xs font-semibold tracking-tight"
+              data-tauri-drag-region
+            >
+              {t.appTitle}
+            </span>
+            <span className="font-mono-tech flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+              {isAc ? (
+                <BatteryCharging className="h-3 w-3 text-sky-400" />
+              ) : (
+                <Battery className="h-3 w-3 text-emerald-400" />
+              )}
+              {isAc ? t.acShort : t.dcShort}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1">
@@ -326,14 +360,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => handlePatchSettings({ trayVisible: !trayVisible })}
-              className={`rounded-lg p-1.5 transition-colors ${
+              className={`rounded-md p-1.5 transition-colors duration-150 ${
                 trayVisible
-                  ? "text-sky-600 hover:bg-sky-100/80 dark:text-sky-400 dark:hover:bg-sky-900/40"
-                  : "text-slate-400 hover:bg-slate-200/70 dark:text-slate-500 dark:hover:bg-slate-800"
+                  ? "text-sky-400 hover:bg-sky-400/10"
+                  : "text-[var(--text-muted)] hover:bg-slate-500/15"
               }`}
               aria-label="Toggle tray icon"
             >
-              {trayVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              {trayVisible ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
             </button>
           </Tooltip>
 
@@ -343,7 +381,7 @@ export default function App() {
               onClick={() =>
                 handlePatchSettings({ language: lang === "en" ? "ko" : "en" })
               }
-              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)]"
               aria-label="Switch language"
             >
               <Languages className="h-3.5 w-3.5" />
@@ -358,7 +396,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setView(view === "main" ? "settings" : "main")}
-              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)]"
               aria-label="Settings"
             >
               {view === "main" ? (
@@ -373,7 +411,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => invoke("hide_popover")}
-              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              className="rounded-md p-1.5 text-[var(--text-muted)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)]"
               aria-label="Hide"
             >
               <X className="h-3.5 w-3.5" />
@@ -383,40 +421,47 @@ export default function App() {
       </header>
 
       {/* Body */}
-      <main className="flex-1 space-y-3 overflow-y-auto p-3.5">
+      <main className="flex-1 space-y-4 overflow-y-auto p-4">
         {view === "main" ? (
           <>
-            {renderStatusBanner()}
+            {renderTelemetryBay()}
 
-            {renderProfileCard(
+            {renderChannelRow(
+              "01",
               "ac",
-              `1. ${t.pluggedIn}`,
+              t.pluggedIn,
               t.tipAcSection,
               status.config.acMode,
               isAc
             )}
 
-            {renderProfileCard(
+            <div className="border-t border-[var(--hairline)]" />
+
+            {renderChannelRow(
+              "02",
               "dc",
-              `2. ${t.onBattery}`,
+              t.onBattery,
               t.tipDcSection,
               status.config.dcMode,
               !isAc
             )}
 
-            {/* Detected Agents Strip */}
-            <section className="rounded-xl border border-slate-200/80 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <div className="border-t border-[var(--hairline)]" />
+
+            {/* Quiet Monospaced Agent Rail */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between px-0.5 leading-none">
+                <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   {t.agentsTitle}
                 </span>
-                <span className="text-[10px] text-slate-400">
+                <span className="font-mono-tech text-[10px] text-[var(--text-muted)]">
                   {status.busyAgents.length} {t.busyLabel}
                 </span>
               </div>
 
-              {status.busyAgents.length === 0 && status.idleAgents.length === 0 ? (
-                <p className="text-[11px] text-slate-400 dark:text-slate-500">
+              {status.busyAgents.length === 0 &&
+              status.idleAgents.length === 0 ? (
+                <p className="px-0.5 font-mono-tech text-[11px] text-[var(--text-muted)]">
                   {t.noAgents}
                 </p>
               ) : (
@@ -424,18 +469,23 @@ export default function App() {
                   {status.busyAgents.map((a, idx) => (
                     <span
                       key={`b-${a.pid}-${idx}`}
-                      className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300"
+                      className="recessed-bay font-mono-tech inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-medium text-[var(--text-primary)]"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
                       {a.name}
-                      {a.source === "process" ? ` (${a.cpuPercent}%)` : ""}
+                      {a.source === "process" ? (
+                        <span className="text-[var(--text-muted)]">
+                          {a.cpuPercent}%
+                        </span>
+                      ) : null}
                     </span>
                   ))}
                   {status.idleAgents.map((a, idx) => (
                     <span
                       key={`i-${a.pid}-${idx}`}
-                      className="inline-flex items-center gap-1 rounded-full border border-slate-300/70 bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                      className="font-mono-tech inline-flex items-center gap-1.5 rounded-md border border-[var(--hairline)] px-2 py-1 text-[10px] text-[var(--text-muted)]"
                     >
+                      <span className="h-1.5 w-1.5 rounded-full bg-slate-500/60" />
                       {a.name} · {t.idleLabel}
                     </span>
                   ))}
@@ -444,69 +494,78 @@ export default function App() {
             </section>
           </>
         ) : (
-          <div className="space-y-3">
-            <h2 className="text-xs font-bold text-slate-700 dark:text-slate-200">
-              {t.settingsTitle}
-            </h2>
-
-            {/* Tray Icon Toggle */}
-            <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-              <div>
-                <div className="text-xs font-semibold">{t.trayIconLabel}</div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                  {t.trayIconDesc}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  handlePatchSettings({ trayVisible: !trayVisible })
-                }
-                className={`relative h-5 w-9 rounded-full transition-colors ${
-                  trayVisible ? "bg-sky-500" : "bg-slate-300 dark:bg-slate-700"
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                    trayVisible ? "translate-x-4" : "translate-x-0"
-                  }`}
-                />
-              </button>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                {t.settingsTitle}
+              </span>
             </div>
 
-            {/* Autostart Toggle */}
-            <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-              <div>
-                <div className="text-xs font-semibold">{t.autostartLabel}</div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                  {t.autostartDesc}
+            {/* Toggles */}
+            <div className="divide-y divide-[var(--hairline)] rounded-xl border border-[var(--hairline)]">
+              <div className="flex items-center justify-between px-3 py-2.5">
+                <div className="pr-3">
+                  <div className="text-xs font-semibold">{t.trayIconLabel}</div>
+                  <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                    {t.trayIconDesc}
+                  </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleToggleAutostart}
-                className={`relative h-5 w-9 rounded-full transition-colors ${
-                  autostart ? "bg-sky-500" : "bg-slate-300 dark:bg-slate-700"
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                    autostart ? "translate-x-4" : "translate-x-0"
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={trayVisible}
+                  onClick={() =>
+                    handlePatchSettings({ trayVisible: !trayVisible })
+                  }
+                  className={`relative h-5 w-9 shrink-0 rounded-full border border-[var(--hairline)] transition-colors duration-150 ${
+                    trayVisible ? "bg-sky-500" : "bg-slate-600/40"
                   }`}
-                />
-              </button>
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 h-3.5 w-3.5 rounded-full bg-slate-100 shadow-sm transition-transform duration-150 ${
+                      trayVisible ? "translate-x-4" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between px-3 py-2.5">
+                <div className="pr-3">
+                  <div className="text-xs font-semibold">
+                    {t.autostartLabel}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                    {t.autostartDesc}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autostart}
+                  onClick={handleToggleAutostart}
+                  className={`relative h-5 w-9 shrink-0 rounded-full border border-[var(--hairline)] transition-colors duration-150 ${
+                    autostart ? "bg-sky-500" : "bg-slate-600/40"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 h-3.5 w-3.5 rounded-full bg-slate-100 shadow-sm transition-transform duration-150 ${
+                      autostart ? "translate-x-4" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
 
-            {/* Grace Period & Battery Floor */}
-            <div className="space-y-3 rounded-xl border border-slate-200/80 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+            {/* Sliders */}
+            <div className="recessed-bay space-y-3 rounded-xl p-3">
               <div>
-                <div className="mb-1 flex items-center justify-between">
+                <div className="mb-1.5 flex items-center justify-between leading-none">
                   <Tooltip text={t.graceTip} align="left">
                     <span className="cursor-help text-xs font-semibold">
                       {t.graceLabel}
                     </span>
                   </Tooltip>
-                  <span className="text-xs font-bold tabular-nums text-sky-600 dark:text-sky-400">
+                  <span className="font-mono-tech text-xs font-semibold text-sky-400">
                     {status.config.gracePeriodSecs}
                     {t.seconds}
                   </span>
@@ -522,18 +581,18 @@ export default function App() {
                       gracePeriodSecs: Number(e.target.value),
                     })
                   }
-                  className="w-full accent-sky-500"
+                  className="w-full accent-sky-400"
                 />
               </div>
 
-              <div>
-                <div className="mb-1 flex items-center justify-between">
+              <div className="border-t border-[var(--hairline)] pt-3">
+                <div className="mb-1.5 flex items-center justify-between leading-none">
                   <Tooltip text={t.batteryFloorTip} align="left">
                     <span className="cursor-help text-xs font-semibold">
                       {t.batteryFloorLabel}
                     </span>
                   </Tooltip>
-                  <span className="text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  <span className="font-mono-tech text-xs font-semibold text-emerald-400">
                     {status.config.batterySafetyFloor}%
                   </span>
                 </div>
@@ -548,29 +607,29 @@ export default function App() {
                       batterySafetyFloor: Number(e.target.value),
                     })
                   }
-                  className="w-full accent-emerald-500"
+                  className="w-full accent-emerald-400"
                 />
               </div>
             </div>
 
-            {/* Agent Targets */}
-            <div className="rounded-xl border border-slate-200/80 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+            {/* Watched Agent Processes */}
+            <div className="space-y-1.5">
               <Tooltip text={t.targetsTip} align="left">
-                <label className="mb-1.5 block cursor-help text-xs font-semibold">
+                <label className="block cursor-help text-xs font-semibold">
                   {t.targetsLabel}
                 </label>
               </Tooltip>
-              <div className="flex gap-1.5">
+              <div className="flex gap-2">
                 <input
                   type="text"
                   value={targetsInput}
                   onChange={(e) => setTargetsInput(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-300/80 bg-slate-50 px-2 py-1 text-xs outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800"
+                  className="recessed-bay font-mono-tech h-9 flex-1 rounded-lg px-2.5 text-xs outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleSaveTargets}
-                  className="rounded-lg bg-sky-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-600"
+                  className="h-9 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-400 transition-colors duration-150 hover:bg-sky-500/25"
                 >
                   {t.saveTargets}
                 </button>
@@ -578,8 +637,8 @@ export default function App() {
             </div>
 
             {/* Hook Endpoint */}
-            <div className="rounded-xl border border-slate-200/80 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-              <div className="mb-1 flex items-center justify-between">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between leading-none">
                 <Tooltip text={t.hookTip} align="left">
                   <span className="cursor-help text-xs font-semibold">
                     {t.hookLabel}
@@ -588,7 +647,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleCopyHook}
-                  className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                  className="font-mono-tech inline-flex items-center gap-1 text-[10px] font-medium text-sky-400 hover:underline"
                 >
                   {copied ? (
                     <>
@@ -601,16 +660,16 @@ export default function App() {
                   )}
                 </button>
               </div>
-              <code className="block rounded-md bg-slate-100 px-2 py-1 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <code className="recessed-bay font-mono-tech block rounded-lg px-2.5 py-2 text-[10px] text-[var(--text-secondary)]">
                 http://127.0.0.1:{status.config.hookPort}/agent/start|end
               </code>
             </div>
 
-            {/* Quit Button */}
+            {/* Quit */}
             <button
               type="button"
               onClick={() => invoke("quit_app")}
-              className="w-full rounded-xl border border-rose-300/60 bg-rose-50/70 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+              className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 py-2.5 text-xs font-semibold text-rose-400 transition-colors duration-150 hover:bg-rose-500/20"
             >
               {t.quitApp}
             </button>

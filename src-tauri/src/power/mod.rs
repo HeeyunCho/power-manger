@@ -104,11 +104,21 @@ pub fn read_system_power_info() -> SystemPowerInfo {
 }
 
 /// Keep the system awake (without preventing display sleep) or release the lock.
+/// Deduplicates redundant Win32 calls via an atomic state tracker.
 #[cfg(windows)]
 pub fn set_system_keep_awake(keep_awake: bool) {
+    use std::sync::atomic::{AtomicI8, Ordering};
     use windows_sys::Win32::System::Power::{
         SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
     };
+
+    // -1 = unknown, 0 = normal, 1 = awake
+    static LAST_STATE: AtomicI8 = AtomicI8::new(-1);
+    let desired: i8 = if keep_awake { 1 } else { 0 };
+    if LAST_STATE.swap(desired, Ordering::AcqRel) == desired {
+        return;
+    }
+
     unsafe {
         if keep_awake {
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);

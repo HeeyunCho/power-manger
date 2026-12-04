@@ -5,12 +5,12 @@ mod tray;
 
 use agent::{spawn_hook_server, AgentDetector, HookRegistry};
 use power::{
-    lid::LidMonitor, read_system_power_info, set_system_keep_awake, trigger_system_sleep,
-    PowerSource,
+    apply_lid_actions, lid::LidMonitor, read_system_power_info, set_system_keep_awake,
+    snapshot_lid_action, trigger_system_sleep, PowerSource,
 };
 use serde::Deserialize;
-use state::{EngineStatus, PowerMode, RuntimeState};
-use std::sync::{Arc, Mutex};
+use state::{EngineStatus, LidWriteOp, PowerMode, RuntimeState};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
@@ -18,6 +18,10 @@ pub struct SharedApp {
     pub state: Arc<Mutex<RuntimeState>>,
     pub hooks: HookRegistry,
     pub lid_monitor: LidMonitor,
+}
+
+fn lock_state<'a>(shared: &'a SharedApp) -> MutexGuard<'a, RuntimeState> {
+    shared.state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,7 +36,7 @@ pub struct SettingsPatch {
 
 #[tauri::command]
 fn get_status(shared: tauri::State<'_, SharedApp>) -> EngineStatus {
-    let guard = shared.state.lock().unwrap();
+    let guard = lock_state(&shared);
     if let Some(status) = &guard.last_status {
         return status.clone();
     }
@@ -47,7 +51,7 @@ fn get_status(shared: tauri::State<'_, SharedApp>) -> EngineStatus {
         user_idle_secs: power.user_idle_secs,
         active_mode,
         is_keeping_awake: false,
-        lid_override_active: guard.lid_override_active,
+        lid_override_active: guard.is_lid_override_active(),
         busy_agents: Vec::new(),
         idle_agents: Vec::new(),
         sleep_countdown_secs: None,
@@ -63,16 +67,17 @@ fn set_power_mode(
     source: PowerSource,
     mode: PowerMode,
 ) -> Result<EngineStatus, String> {
-    {
-        let mut guard = shared.state.lock().unwrap();
+    let cfg_to_save = {
+        let mut guard = lock_state(&shared);
         match source {
             PowerSource::Ac => guard.config.ac_mode = mode,
             PowerSource::Dc => guard.config.dc_mode = mode,
         }
         guard.quiet_since = None;
         guard.last_notice = None;
-        guard.config.save()?;
-    }
+        guard.config.clone()
+    };
+    cfg_to_save.save()?;
     Ok(run_immediate_sync(&app))
 }
 
@@ -83,8 +88,8 @@ fn update_settings(
     patch: SettingsPatch,
 ) -> Result<EngineStatus, String> {
     let mut tray_changed: Option<bool> = None;
-    {
-        let mut guard = shared.state.lock().unwrap();
+    let cfg_to_save = {
+        let mut guard = lock_state(&shared);
         if let Some(grace) = patch.grace_period_secs {
             guard.config.grace_period_secs = grace.clamp(10, 1800);
         }
@@ -109,8 +114,9 @@ fn update_settings(
                 guard.config.language = lang;
             }
         }
-        guard.config.save()?;
-    }
+        guard.config.clone()
+    };
+    cfg_to_save.save()?;
 
     if let Some(visible) = tray_changed {
         tray::set_tray_visibility(&app, visible);
@@ -125,7 +131,7 @@ fn cancel_sleep_countdown(
     shared: tauri::State<'_, SharedApp>,
 ) -> EngineStatus {
     {
-        let mut guard = shared.state.lock().unwrap();
+        let mut guard = lock_state(&shared);
         guard.had_busy_agent = false;
         guard.quiet_since = None;
         guard.last_notice = Some("sleep_cancelled".to_string());
@@ -148,27 +154,75 @@ fn quit_app(app: AppHandle) {
 pub fn apply_mode_for_current_source(app: &AppHandle, mode: PowerMode) {
     let shared = app.state::<SharedApp>();
     let power = read_system_power_info();
-    {
-        let mut guard = shared.state.lock().unwrap();
+    let cfg_to_save = {
+        let mut guard = lock_state(&shared);
         match power.source {
             PowerSource::Ac => guard.config.ac_mode = mode,
             PowerSource::Dc => guard.config.dc_mode = mode,
         }
         guard.quiet_since = None;
         guard.last_notice = None;
-        let _ = guard.config.save();
-    }
+        guard.config.clone()
+    };
+    let _ = cfg_to_save.save();
     let _ = run_immediate_sync(app);
 }
 
 pub fn cleanup_and_exit(app: &AppHandle) {
     if let Some(shared) = app.try_state::<SharedApp>() {
-        if let Ok(mut guard) = shared.state.lock() {
-            guard.restore_lid_snapshot();
+        let snap = {
+            let mut guard = lock_state(&shared);
+            guard.lid_override_source = None;
+            guard.config.lid_snapshot.clone()
+        };
+        if let Some(snap) = snap {
+            let _ = apply_lid_actions(snap.original_ac, snap.original_dc);
         }
     }
     set_system_keep_awake(false);
     app.exit(0);
+}
+
+/// Apply any needed lid snapshot / `powercfg` write outside the `RuntimeState` mutex.
+fn execute_lid_sync_unlocked(shared: &SharedApp, should_override: bool, source: PowerSource) {
+    let needs_snap = {
+        let guard = lock_state(shared);
+        guard.needs_lid_snapshot(should_override)
+    };
+
+    if needs_snap {
+        if let Ok(snap) = snapshot_lid_action() {
+            let cfg_to_save = {
+                let mut guard = lock_state(shared);
+                guard.set_lid_snapshot(snap);
+                guard.config.clone()
+            };
+            let _ = cfg_to_save.save();
+        }
+    }
+
+    let op = {
+        let guard = lock_state(shared);
+        guard.plan_lid_sync(should_override, source)
+    };
+
+    if let LidWriteOp::Apply {
+        ac,
+        dc,
+        override_source,
+    } = op
+    {
+        if apply_lid_actions(ac, dc).is_ok() {
+            let mut guard = lock_state(shared);
+            guard.lid_override_source = override_source;
+        }
+    }
+}
+
+fn is_popover_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
 }
 
 /// Immediately re-evaluate power policy (using last known agents) and emit update.
@@ -177,22 +231,26 @@ fn run_immediate_sync(app: &AppHandle) -> EngineStatus {
     let power = read_system_power_info();
     let lid_closed = shared.lid_monitor.is_lid_closed();
 
-    let status = {
-        let mut guard = shared.state.lock().unwrap();
-        let (busy_agents, idle_agents) = guard
+    let (decision, busy_agents, idle_agents) = {
+        let mut guard = lock_state(&shared);
+        let (busy, idle) = guard
             .last_status
             .as_ref()
             .map(|s| (s.busy_agents.clone(), s.idle_agents.clone()))
             .unwrap_or_default();
-
-        let decision = guard.evaluate_tick(&power, lid_closed, !busy_agents.is_empty(), Instant::now());
-        set_system_keep_awake(decision.keep_awake);
-        guard.sync_lid_override(decision.override_lid_do_nothing, power.source);
-
-        if let Some(notice) = decision.notice {
-            guard.last_notice = Some(notice);
+        let decision =
+            guard.evaluate_tick(&power, lid_closed, !busy.is_empty(), Instant::now());
+        if let Some(notice) = &decision.notice {
+            guard.last_notice = Some(notice.clone());
         }
+        (decision, busy, idle)
+    };
 
+    set_system_keep_awake(decision.keep_awake);
+    execute_lid_sync_unlocked(&shared, decision.override_lid_do_nothing, power.source);
+
+    let status = {
+        let mut guard = lock_state(&shared);
         let status = EngineStatus {
             power_source: power.source,
             battery_percent: power.battery_percent,
@@ -202,7 +260,7 @@ fn run_immediate_sync(app: &AppHandle) -> EngineStatus {
             user_idle_secs: power.user_idle_secs,
             active_mode: guard.config.mode_for(power.source),
             is_keeping_awake: decision.keep_awake,
-            lid_override_active: guard.lid_override_active,
+            lid_override_active: guard.is_lid_override_active(),
             busy_agents,
             idle_agents,
             sleep_countdown_secs: decision.sleep_countdown_secs,
@@ -214,49 +272,78 @@ fn run_immediate_sync(app: &AppHandle) -> EngineStatus {
     };
 
     tray::update_tray_appearance(app, &status);
-    let _ = app.emit("power-status-updated", &status);
+    if is_popover_visible(app) {
+        let _ = app.emit("power-status-updated", &status);
+    }
     status
 }
 
 fn start_background_engine(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut detector = AgentDetector::new();
-        let mut interval = tokio::time::interval(Duration::from_secs(2));
+        let detector = Arc::new(Mutex::new(AgentDetector::new()));
+        let mut interval = tokio::time::interval(Duration::from_secs(3));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
             interval.tick().await;
 
             let shared = app.state::<SharedApp>();
-            let targets = {
-                let guard = shared.state.lock().unwrap();
-                guard.config.agent_targets.clone()
-            };
-
-            let (busy_agents, idle_agents) = detector.scan(&targets, &shared.hooks);
             let power = read_system_power_info();
             let lid_closed = shared.lid_monitor.is_lid_closed();
+            let popover_open = is_popover_visible(&app);
 
-            let (status, should_sleep) = {
-                let mut guard = shared.state.lock().unwrap();
+            let (active_mode, targets) = {
+                let guard = lock_state(&shared);
+                (
+                    guard.config.mode_for(power.source),
+                    guard.config.agent_targets.clone(),
+                )
+            };
+
+            // Skip full OS process enumeration when not in Agent-Aware mode and popover is hidden
+            let (busy_agents, idle_agents) = if active_mode == PowerMode::AgentAware || popover_open
+            {
+                let det = Arc::clone(&detector);
+                let hooks = shared.hooks.clone();
+                tokio::task::spawn_blocking(move || {
+                    let mut guard = det.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.scan(&targets, &hooks)
+                })
+                .await
+                .unwrap_or_default()
+            } else {
+                (shared.hooks.active_agents(), Vec::new())
+            };
+
+            let decision = {
+                let mut guard = lock_state(&shared);
                 let decision = guard.evaluate_tick(
                     &power,
                     lid_closed,
                     !busy_agents.is_empty(),
                     Instant::now(),
                 );
-
-                if decision.trigger_sleep {
-                    guard.restore_lid_snapshot();
-                    set_system_keep_awake(false);
-                } else {
-                    set_system_keep_awake(decision.keep_awake);
-                    guard.sync_lid_override(decision.override_lid_do_nothing, power.source);
+                if let Some(notice) = &decision.notice {
+                    guard.last_notice = Some(notice.clone());
                 }
+                decision
+            };
 
-                if let Some(notice) = decision.notice {
-                    guard.last_notice = Some(notice);
-                }
+            // Perform OS power/lid writes outside the Mutex on a blocking thread
+            let should_sleep = decision.trigger_sleep;
+            let keep_awake = decision.keep_awake;
+            let override_lid = decision.override_lid_do_nothing;
 
+            if should_sleep {
+                set_system_keep_awake(false);
+                execute_lid_sync_unlocked(&shared, false, power.source);
+            } else {
+                set_system_keep_awake(keep_awake);
+                execute_lid_sync_unlocked(&shared, override_lid, power.source);
+            }
+
+            let status = {
+                let mut guard = lock_state(&shared);
                 let status = EngineStatus {
                     power_source: power.source,
                     battery_percent: power.battery_percent,
@@ -265,8 +352,8 @@ fn start_background_engine(app: AppHandle) {
                     lid_closed,
                     user_idle_secs: power.user_idle_secs,
                     active_mode: guard.config.mode_for(power.source),
-                    is_keeping_awake: decision.keep_awake,
-                    lid_override_active: guard.lid_override_active,
+                    is_keeping_awake: keep_awake,
+                    lid_override_active: guard.is_lid_override_active(),
                     busy_agents,
                     idle_agents,
                     sleep_countdown_secs: decision.sleep_countdown_secs,
@@ -274,11 +361,13 @@ fn start_background_engine(app: AppHandle) {
                     config: guard.config.clone(),
                 };
                 guard.last_status = Some(status.clone());
-                (status, decision.trigger_sleep)
+                status
             };
 
             tray::update_tray_appearance(&app, &status);
-            let _ = app.emit("power-status-updated", &status);
+            if popover_open {
+                let _ = app.emit("power-status-updated", &status);
+            }
 
             if should_sleep {
                 let _ = trigger_system_sleep();
@@ -326,7 +415,7 @@ pub fn run() {
             // Crash recovery: if a previous run left a lid snapshot while in Default mode, restore it
             {
                 let shared = app.state::<SharedApp>();
-                let mut guard = shared.state.lock().unwrap();
+                let mut guard = lock_state(&shared);
                 let power = read_system_power_info();
                 if guard.config.mode_for(power.source) == PowerMode::Default
                     && guard.config.lid_snapshot.is_some()
@@ -345,8 +434,9 @@ pub fn run() {
                             .state::<SharedApp>()
                             .state
                             .lock()
-                            .map(|g| g.config.tray_visible)
-                            .unwrap_or(true);
+                            .unwrap_or_else(|e| e.into_inner())
+                            .config
+                            .tray_visible;
                         if tray_visible {
                             if let Some(w) = win_handle.get_webview_window("main") {
                                 let _ = w.hide();
@@ -374,16 +464,19 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     if let Err(e) = tray::setup_tray(&handle, initial_tray_visible) {
                         eprintln!("[power-manger] Failed to create tray icon: {e}");
-                    } else {
-                        eprintln!("[power-manger] Tray icon created (visible={initial_tray_visible})");
                     }
                 });
             }
         }
         RunEvent::Exit => {
             if let Some(shared) = app_handle.try_state::<SharedApp>() {
-                if let Ok(mut guard) = shared.state.lock() {
-                    guard.restore_lid_snapshot();
+                let snap = {
+                    let mut guard = lock_state(&shared);
+                    guard.lid_override_source = None;
+                    guard.config.lid_snapshot.clone()
+                };
+                if let Some(snap) = snap {
+                    let _ = apply_lid_actions(snap.original_ac, snap.original_dc);
                 }
             }
             set_system_keep_awake(false);

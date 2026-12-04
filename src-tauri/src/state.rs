@@ -1,7 +1,6 @@
 use crate::agent::DetectedAgent;
 use crate::power::{
-    apply_lid_actions, snapshot_lid_action, LidActionSnapshot, PowerSource, SystemPowerInfo,
-    LID_ACTION_DO_NOTHING,
+    apply_lid_actions, LidActionSnapshot, PowerSource, SystemPowerInfo, LID_ACTION_DO_NOTHING,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -117,11 +116,20 @@ pub struct PowerDecision {
 
 pub struct RuntimeState {
     pub config: AppConfig,
-    pub lid_override_active: bool,
+    /// Which power source currently has `LIDACTION = Do Nothing (0)` applied, if any.
+    /// Prevents redundant `powercfg` subprocess spawns on every tick.
+    pub lid_override_source: Option<PowerSource>,
     pub had_busy_agent: bool,
     pub quiet_since: Option<Instant>,
     pub last_notice: Option<String>,
     pub last_status: Option<EngineStatus>,
+}
+
+/// Planned lid-action write to execute outside the state mutex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LidWriteOp {
+    None,
+    Apply { ac: u32, dc: u32, override_source: Option<PowerSource> },
 }
 
 impl RuntimeState {
@@ -129,7 +137,7 @@ impl RuntimeState {
         let config = AppConfig::load();
         Self {
             config,
-            lid_override_active: false,
+            lid_override_source: None,
             had_busy_agent: false,
             quiet_since: None,
             last_notice: None,
@@ -137,40 +145,41 @@ impl RuntimeState {
         }
     }
 
-    /// Ensure we have captured the user's original Windows LIDACTION before overriding it.
-    pub fn ensure_lid_snapshot(&mut self) {
-        if self.config.lid_snapshot.is_none() {
-            if let Ok(snap) = snapshot_lid_action() {
-                self.config.lid_snapshot = Some(snap);
-                let _ = self.config.save();
-            }
-        }
+    pub fn is_lid_override_active(&self) -> bool {
+        self.lid_override_source.is_some()
     }
 
-    /// Apply or restore Windows LIDACTION based on whether override is requested.
-    pub fn sync_lid_override(&mut self, should_override: bool, current_source: PowerSource) {
-        if should_override && !self.lid_override_active {
-            self.ensure_lid_snapshot();
-            if let Some(snap) = &self.config.lid_snapshot {
-                let (ac, dc) = match current_source {
-                    PowerSource::Ac => (LID_ACTION_DO_NOTHING, snap.original_dc),
-                    PowerSource::Dc => (snap.original_ac, LID_ACTION_DO_NOTHING),
-                };
-                if apply_lid_actions(ac, dc).is_ok() {
-                    self.lid_override_active = true;
-                }
-            }
-        } else if !should_override && self.lid_override_active {
-            self.restore_lid_snapshot();
-        } else if should_override && self.lid_override_active {
-            // Re-sync in case power source flipped between AC and DC
-            if let Some(snap) = &self.config.lid_snapshot {
-                let (ac, dc) = match current_source {
-                    PowerSource::Ac => (LID_ACTION_DO_NOTHING, snap.original_dc),
-                    PowerSource::Dc => (snap.original_ac, LID_ACTION_DO_NOTHING),
-                };
-                let _ = apply_lid_actions(ac, dc);
-            }
+    /// Compute whether a `powercfg` write is actually needed.
+    /// Returns `LidWriteOp::None` when already in the desired state (0 subprocesses!).
+    pub fn plan_lid_sync(
+        &self,
+        should_override: bool,
+        current_source: PowerSource,
+    ) -> LidWriteOp {
+        let desired_source = if should_override {
+            Some(current_source)
+        } else {
+            None
+        };
+
+        if self.lid_override_source == desired_source {
+            return LidWriteOp::None;
+        }
+
+        let Some(snap) = &self.config.lid_snapshot else {
+            return LidWriteOp::None;
+        };
+
+        let (ac, dc) = match desired_source {
+            Some(PowerSource::Ac) => (LID_ACTION_DO_NOTHING, snap.original_dc),
+            Some(PowerSource::Dc) => (snap.original_ac, LID_ACTION_DO_NOTHING),
+            None => (snap.original_ac, snap.original_dc),
+        };
+
+        LidWriteOp::Apply {
+            ac,
+            dc,
+            override_source: desired_source,
         }
     }
 
@@ -178,7 +187,15 @@ impl RuntimeState {
         if let Some(snap) = &self.config.lid_snapshot {
             let _ = apply_lid_actions(snap.original_ac, snap.original_dc);
         }
-        self.lid_override_active = false;
+        self.lid_override_source = None;
+    }
+
+    pub fn needs_lid_snapshot(&self, should_override: bool) -> bool {
+        should_override && self.config.lid_snapshot.is_none()
+    }
+
+    pub fn set_lid_snapshot(&mut self, snap: LidActionSnapshot) {
+        self.config.lid_snapshot = Some(snap);
     }
 
     pub fn evaluate_tick(
@@ -369,5 +386,41 @@ mod tests {
         let d = st.evaluate_tick(&p_low, true, true, Instant::now());
         assert!(d.trigger_sleep);
         assert_eq!(d.notice.as_deref(), Some("battery_floor_sleep"));
+    }
+
+    #[test]
+    fn plan_lid_sync_deduplicates_steady_state_writes() {
+        let mut st = RuntimeState::new();
+        st.config.lid_snapshot = Some(LidActionSnapshot {
+            scheme_guid: "test-guid".into(),
+            original_ac: 1,
+            original_dc: 1,
+        });
+
+        // First override on AC -> Apply(0, 1)
+        let op1 = st.plan_lid_sync(true, PowerSource::Ac);
+        assert_eq!(
+            op1,
+            LidWriteOp::Apply {
+                ac: 0,
+                dc: 1,
+                override_source: Some(PowerSource::Ac)
+            }
+        );
+        st.lid_override_source = Some(PowerSource::Ac);
+
+        // Steady state on AC -> None (zero powercfg spawns!)
+        assert_eq!(st.plan_lid_sync(true, PowerSource::Ac), LidWriteOp::None);
+
+        // Switching to DC while still overriding -> Apply(1, 0)
+        let op2 = st.plan_lid_sync(true, PowerSource::Dc);
+        assert_eq!(
+            op2,
+            LidWriteOp::Apply {
+                ac: 1,
+                dc: 0,
+                override_source: Some(PowerSource::Dc)
+            }
+        );
     }
 }

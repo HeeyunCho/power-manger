@@ -23,7 +23,7 @@ export function Tooltip({
         : "left-1/2 -translate-x-1/2";
 
   const posClass =
-    position === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5";
+    position === "bottom" ? "top-full mt-2" : "bottom-full mb-2";
 
   return (
     <div
@@ -37,7 +37,7 @@ export function Tooltip({
       {open && (
         <div
           role="tooltip"
-          className={`pointer-events-none absolute z-50 ${posClass} ${alignClass} w-56 rounded-lg border border-slate-200/80 bg-slate-900/95 px-2.5 py-1.5 text-[11px] leading-snug text-slate-100 shadow-lg backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-800/95`}
+          className={`pointer-events-none absolute z-50 ${posClass} ${alignClass} w-56 rounded-lg border border-slate-700/80 bg-[#0f141d]/96 px-3 py-2 text-[11px] leading-relaxed text-slate-200 shadow-xl backdrop-blur-md`}
         >
           {text}
         </div>
