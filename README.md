@@ -62,7 +62,20 @@ pnpm tauri dev
 
 ## Optional Agent Hook Integration
 
-For 100% deterministic start/stop signals from agent hooks (e.g., Claude Code `UserPromptSubmit` / `Stop` hooks or scripts):
+For 100% deterministic start/stop signals (even when an agent is waiting on a slow LLM API call at ~0% local CPU):
+
+### Automatic Claude Code Setup (1 Command)
+
+```powershell
+# Safely adds UserPromptSubmit (start) and Stop / StopFailure / SessionEnd (end)
+# to ~/.claude/settings.json without touching existing hooks:
+pnpm hooks:claude
+
+# Remove later if needed:
+pnpm hooks:claude --uninstall
+```
+
+### Manual / Custom Script Hooks
 
 ```powershell
 # Signal an agent task started
