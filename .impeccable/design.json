@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T11:57:00Z",
+  "title": "Design System: Power Manager",
+  "extensions": {
+    "colorMeta": {
+      "signal-sky": {
+        "role": "primary",
+        "displayName": "Signal Sky",
+        "canonical": "#38bdf8",
+        "tonalRamp": ["#082f49", "#0c4a6e", "#075985", "#0369a1", "#0284c7", "#0ea5e9", "#38bdf8", "#bae6fd"]
+      },
+      "live-emerald": {
+        "role": "secondary",
+        "displayName": "Live Emerald",
+        "canonical": "#34d399",
+        "tonalRamp": ["#022c22", "#064e3b", "#065f46", "#047857", "#059669", "#10b981", "#34d399", "#a7f3d0"]
+      },
+      "caution-amber": {
+        "role": "tertiary",
+        "displayName": "Caution Amber",
+        "canonical": "#fbbf24",
+        "tonalRamp": ["#451a03", "#78350f", "#92400e", "#b45309", "#d97706", "#f59e0b", "#fbbf24", "#fde68a"]
+      },
+      "alert-rose": {
+        "role": "tertiary",
+        "displayName": "Alert Rose",
+        "canonical": "#fb7185",
+        "tonalRamp": ["#4c0519", "#881337", "#9f1239", "#be123c", "#e11d48", "#f43f5e", "#fb7185", "#fecdd3"]
+      },
+      "obsidian-chassis": {
+        "role": "neutral",
+        "displayName": "Obsidian Chassis",
+        "canonical": "#0c1017",
+        "tonalRamp": ["#06080c", "#0c1017", "#131924", "#1d2636", "#334155", "#64748b", "#cbd5e1", "#f4f6f9"]
+      },
+      "recessed-slate": {
+        "role": "neutral",
+        "displayName": "Recessed Slate",
+        "canonical": "#080b10",
+        "tonalRamp": ["#05070a", "#080b10", "#101620", "#1e293b", "#475569", "#8a9ab0", "#e2e8f0", "#f8fafc"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#f1f5f9",
+        "tonalRamp": ["#0f172a", "#1e293b", "#334155", "#4e5d73", "#8a9ab0", "#cbd5e1", "#e2e8f0", "#f1f5f9"]
+      }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "Popover header, telemetry headline, and channel headings." },
+      "body": { "displayName": "Body", "purpose": "Descriptions, inline alerts, and standard UI copy." },
+      "label": { "displayName": "Label", "purpose": "Mode switch captions, status badges, tooltips, and muted helper text." },
+      "data": { "displayName": "Data (Tabular Mono)", "purpose": "Strictly for measurements, battery %, CPU %, seconds, version tags, and URLs." }
+    },
+    "shadows": [
+      { "name": "shell-elevation", "value": "inset 0 1px 0 rgba(255,255,255,0.08), 0 20px 44px -12px rgba(2,6,23,0.45)", "purpose": "Master frameless popover elevation." },
+      { "name": "recessed-bay", "value": "inset 0 2px 5px rgba(2,6,23,0.16)", "purpose": "Carved depth for telemetry bays, inputs, and busy agent pills." },
+      { "name": "switch-track", "value": "inset 0 1px 3px rgba(2,6,23,0.24)", "purpose": "Recessed track holding 3-way tactile mode switches." },
+      { "name": "active-keycap", "value": "inset 0 1px 0 rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.55)", "purpose": "Raised physical lift for the active mode switch." }
+    ],
+    "motion": [
+      { "name": "ease-out-expo", "value": "cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Crisp, non-bouncy easing for switch and control transitions (150-160ms)." },
+      { "name": "led-breathe", "value": "2.2s ease-in-out infinite", "purpose": "Subtle opacity-only pulse on active awake/countdown LED dots." }
+    ],
+    "breakpoints": [
+      { "name": "popover-fixed", "value": "380px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Tactile Mode Switch (3-Way Track)",
+      "kind": "custom",
+      "refersTo": "tactile-switch-active",
+      "description": "Recessed 3-way segmented track with beveled active keycap and corner signal LED.",
+      "html": "<div class=\"ds-track\" role=\"radiogroup\"><button class=\"ds-keycap ds-keycap-active\" role=\"radio\" aria-checked=\"true\"><span class=\"ds-led ds-led-sky\"></span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect width=\"18\" height=\"10\" x=\"3\" y=\"11\" rx=\"2\"/><circle cx=\"12\" cy=\"5\" r=\"2\"/><path d=\"M12 7v4\"/></svg><span>Agent-Aware</span></button><button class=\"ds-keycap\" role=\"radio\" aria-checked=\"false\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\"/></svg><span>Always-On</span></button><button class=\"ds-keycap\" role=\"radio\" aria-checked=\"false\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg><span>Default</span></button></div>",
+      "css": ".ds-track { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 12px; background: #0a0d13; border: 1px solid rgba(226,232,240,0.09); box-shadow: inset 0 1px 3px rgba(2,6,23,0.24); } .ds-keycap { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 10px 8px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: #cbd5e1; font-size: 11px; font-weight: 500; cursor: pointer; transition: background-color 160ms cubic-bezier(0.22,1,0.36,1), color 160ms, transform 160ms; } .ds-keycap:hover:not(.ds-keycap-active) { background: rgba(148,163,184,0.11); color: #f1f5f9; } .ds-keycap:active { transform: translateY(0.5px); } .ds-keycap:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; transition: none; } .ds-keycap-active { background: linear-gradient(180deg, #1a2230 0%, #131924 100%); border-color: rgba(226,232,240,0.13); color: #f1f5f9; box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.55); } .ds-led { position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 9999px; } .ds-led-sky { background: #38bdf8; }"
+    },
+    {
+      "name": "Telemetry Bay",
+      "kind": "card",
+      "refersTo": "telemetry-bay",
+      "description": "Recessed live status strip with status LED, state copy, and tabular battery charge bar.",
+      "html": "<div class=\"ds-bay\"><div class=\"ds-bay-left\"><span class=\"ds-bay-dot\"></span><div><div class=\"ds-bay-title\">Keeping Awake • Agent Running</div><div class=\"ds-bay-sub\">Lid-close sleep paused · Screen turns off normally</div></div></div><div class=\"ds-bay-batt\"><span class=\"ds-bay-pct\">92%</span><div class=\"ds-bay-bar\"><div class=\"ds-bay-fill\"></div></div></div></div>",
+      "css": ".ds-bay { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: #080b10; border: 1px solid rgba(226,232,240,0.09); box-shadow: inset 0 2px 5px rgba(2,6,23,0.16); color: #f1f5f9; } .ds-bay-left { display: flex; align-items: center; gap: 10px; } .ds-bay-dot { width: 8px; height: 8px; border-radius: 9999px; background: #38bdf8; flex-shrink: 0; } .ds-bay-title { font-size: 12px; font-weight: 600; letter-spacing: -0.01em; } .ds-bay-sub { font-size: 11px; color: #8a9ab0; margin-top: 2px; } .ds-bay-batt { display: flex; flex-direction: column; align-items: flex-end; } .ds-bay-pct { font-family: \"Cascadia Code\", ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; } .ds-bay-bar { width: 40px; height: 4px; border-radius: 9999px; background: rgba(100,116,139,0.22); margin-top: 4px; overflow: hidden; } .ds-bay-fill { width: 92%; height: 100%; border-radius: 9999px; background: #38bdf8; }"
+    },
+    {
+      "name": "Agent Activity Pill",
+      "kind": "chip",
+      "refersTo": "agent-pill-busy",
+      "description": "Compact pill showing an active or idle-at-prompt agent with tabular CPU readout.",
+      "html": "<div class=\"ds-pills\"><span class=\"ds-pill-busy\"><span class=\"ds-pill-dot\"></span><span>claude</span><span class=\"ds-pill-cpu\">14.2%</span></span><span class=\"ds-pill-idle\"><span class=\"ds-pill-dot-idle\"></span><span>agy · idle at prompt</span></span></div>",
+      "css": ".ds-pills { display: flex; gap: 6px; flex-wrap: wrap; } .ds-pill-busy { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; background: #080b10; border: 1px solid rgba(226,232,240,0.09); box-shadow: inset 0 2px 5px rgba(2,6,23,0.16); color: #f1f5f9; font-size: 11px; font-weight: 500; } .ds-pill-dot { width: 6px; height: 6px; border-radius: 9999px; background: #38bdf8; } .ds-pill-cpu { font-family: \"Cascadia Code\", ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 10px; color: #8a9ab0; } .ds-pill-idle { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(226,232,240,0.09); color: #8a9ab0; font-size: 11px; } .ds-pill-dot-idle { width: 6px; height: 6px; border-radius: 9999px; background: rgba(100,116,139,0.6); }"
+    },
+    {
+      "name": "Toggle Switch",
+      "kind": "button",
+      "refersTo": "tactile-switch-active",
+      "description": "Binary hardware switch used for Tray Icon visibility and Run at Windows Startup.",
+      "html": "<button class=\"ds-toggle\" role=\"switch\" aria-checked=\"true\"><span class=\"ds-thumb\"></span></button>",
+      "css": ".ds-toggle { position: relative; width: 36px; height: 20px; border-radius: 9999px; border: 1px solid rgba(226,232,240,0.09); background: #0ea5e9; cursor: pointer; transition: background-color 150ms; } .ds-toggle:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; transition: none; } .ds-thumb { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 9999px; background: #f1f5f9; transform: translateX(16px); transition: transform 150ms cubic-bezier(0.22,1,0.36,1); }"
+    },
+    {
+      "name": "Watched Processes Input & Save",
+      "kind": "input",
+      "refersTo": "text-input",
+      "description": "Equal-height (36px) recessed monospace field paired with an inline Signal Sky save button.",
+      "html": "<div class=\"ds-field-row\"><input class=\"ds-input\" value=\"claude, agy, codex, opencode, gemini\" /><button class=\"ds-save\">Save</button></div>",
+      "css": ".ds-field-row { display: flex; gap: 8px; } .ds-input { flex: 1; height: 36px; padding: 0 10px; border-radius: 8px; background: #080b10; border: 1px solid rgba(226,232,240,0.09); box-shadow: inset 0 2px 5px rgba(2,6,23,0.16); color: #f1f5f9; font-family: \"Cascadia Code\", ui-monospace, monospace; font-size: 12px; } .ds-input:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; } .ds-save { height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(56,189,248,0.4); background: rgba(14,165,233,0.15); color: #38bdf8; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 150ms, transform 150ms; } .ds-save:hover { background: rgba(14,165,233,0.25); } .ds-save:active { transform: translateY(0.5px); } .ds-save:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; transition: none; }"
+    },
+    {
+      "name": "Portal Tooltip",
+      "kind": "custom",
+      "refersTo": "tooltip-surface",
+      "description": "Viewport-clamped fixed overlay explaining mode behavior and safety guardrails.",
+      "html": "<div class=\"ds-tooltip\" role=\"tooltip\">Keep laptop awake even when folded while an AI agent is actively running. Automatically sleeps after the grace period once tasks finish.</div>",
+      "css": ".ds-tooltip { width: 224px; padding: 8px 12px; border-radius: 8px; background: rgba(15,20,29,0.96); border: 1px solid rgba(51,65,85,0.8); color: #f1f5f9; font-size: 11px; line-height: 1.5; box-shadow: 0 10px 24px rgba(2,6,23,0.45); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Pocket Bench Instrument",
+    "overview": "Power Manager is designed as a compact, precision hardware utility — calm, machined, and immediately legible in a single glance from the Windows system tray. Rather than mimicking a web dashboard or floating card stack, the popover behaves like a single molded chassis with recessed telemetry bays, flush hairline dividers, and tactile keycap switches that respond with immediate physical feedback.\n\nThe interface stays quiet by default so it disappears into a developer's workflow. Color is treated like hardware indicator LEDs rather than paint: cool-tinted charcoal neutrals (or porcelain off-whites in Windows Light mode) carry 95%+ of the surface area, while restrained sky, emerald, amber, and rose signals punctuate only live state, active power source, countdown warnings, and destructive actions.",
+    "keyCharacteristics": [
+      "Molded dark/light outer chassis with subtle 1px top-edge bevels and zero nested cards",
+      "Tactile recessed tracks paired with raised, beveled keycap mode switches",
+      "Restrained LED signal palette (<5% viewport accent footprint)",
+      "Crisp Windows-native sans-serif UI labels paired with tabular monospace strictly for measurements and endpoints",
+      "Keyboard-first ergonomics (Tab, Escape, instant 0ms focus rings) and full prefers-reduced-motion compliance"
+    ],
+    "rules": [
+      { "name": "The Hardware LED Rule", "body": "Signal colors are reserved strictly for live state, active selection dots, progress bars, and focus rings — never large decorative backgrounds or inactive states.", "section": "colors" },
+      { "name": "The No Pure Extremes Rule", "body": "Never use pure #000 or #fff on chassis or surface fills; keep every neutral cool-tinted toward slate so surfaces feel machined rather than harsh.", "section": "colors" },
+      { "name": "The Data-Only Monospace Rule", "body": "Monospace is never used as a stylistic costume for headings or status labels — only for numbers, measurements, version strings, and code/URLs.", "section": "typography" },
+      { "name": "The Zero-Halo Rule", "body": "Never apply zero-offset colored glow shadows around LED dots or buttons; shadows must carry directional offset and neutral falloff to express physical depth.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep accent color footprint under 5% of the popover area, using signal hues only for live LEDs, active markers, charge bars, and focus rings.",
+      "Do render every floating overlay or tooltip via a viewport-clamped portal so it escapes overflow containers cleanly.",
+      "Do preserve 1px border widths across default, hover, focus, and error states so controls never shift layout.",
+      "Do use explicit CSS transition properties (150–200ms, cubic-bezier(0.22, 1, 0.36, 1)) with 0ms focus rings and prefers-reduced-motion fallbacks.",
+      "Do maintain >= 4.5:1 text contrast (and >= 6:1 on muted labels) in both Windows Light and Dark modes."
+    ],
+    "donts": [
+      "Don't nest cards inside cards — separate sections with 1px hairlines inside the single master instrument shell.",
+      "Don't use monospace fonts for headings, section labels, or status prose; keep monospace strictly for numbers, measurements, versions, and URLs.",
+      "Don't add decorative sequence numbers (01/02), eyebrow kickers, or zero-offset colored glow halos around LEDs.",
+      "Don't use transition-all or pure #000/#fff fills."
+    ]
+  }
+}
