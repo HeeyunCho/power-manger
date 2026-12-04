@@ -1,5 +1,3 @@
-/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */
-/* Hallmark · macrostructure: tactile-instrument-console · variation: dark-molded-bevel+tinted-neutrals+micro-led */
 @import "tailwindcss";
 
 :root {
@@ -8,33 +6,37 @@
   --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, Consolas, monospace;
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Light mode — cool-tinted off-white instrument chassis */
+  /* Light mode — cool-tinted off-white instrument chassis (contrast >= 6:1 on muted text) */
   --shell-bg: #f4f6f9;
   --shell-border: rgba(15, 23, 42, 0.14);
-  --surface-recessed: #e9edf3;
-  --surface-raised: linear-gradient(180deg, #fbfcfd 0%, #f1f4f8 100%);
-  --surface-track: #e4e9f0;
-  --hairline: rgba(15, 23, 42, 0.09);
+  --surface-recessed: #e8edf4;
+  --surface-raised: linear-gradient(180deg, #fcfdff 0%, #f1f4f9 100%);
+  --surface-track: #e2e8f0;
+  --hairline: rgba(15, 23, 42, 0.1);
   --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
-  --bevel-top: rgba(255, 255, 255, 0.9);
-  --bevel-shadow: rgba(15, 23, 42, 0.08);
+  --text-secondary: #334155;
+  --text-muted: #4e5d73;
+  --accent-sky: #0284c7;
+  --accent-emerald: #059669;
+  --bevel-top: rgba(255, 255, 255, 0.92);
+  --bevel-shadow: rgba(15, 23, 42, 0.1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* Dark mode — molded off-black charcoal instrument chassis (no pure #000) */
+    /* Dark mode — molded charcoal instrument chassis (no pure #000, contrast >= 6.4:1 on muted text) */
     --shell-bg: #0c1017;
-    --shell-border: rgba(226, 232, 240, 0.12);
+    --shell-border: rgba(226, 232, 240, 0.13);
     --surface-recessed: #080b10;
-    --surface-raised: linear-gradient(180deg, #181f2b 0%, #121721 100%);
+    --surface-raised: linear-gradient(180deg, #1a2230 0%, #131924 100%);
     --surface-track: #0a0d13;
-    --hairline: rgba(226, 232, 240, 0.08);
+    --hairline: rgba(226, 232, 240, 0.09);
     --text-primary: #f1f5f9;
-    --text-secondary: #94a3b8;
-    --text-muted: #64748b;
-    --bevel-top: rgba(255, 255, 255, 0.07);
+    --text-secondary: #cbd5e1;
+    --text-muted: #8a9ab0;
+    --accent-sky: #38bdf8;
+    --accent-emerald: #34d399;
+    --bevel-top: rgba(255, 255, 255, 0.08);
     --bevel-shadow: rgba(0, 0, 0, 0.55);
   }
 }
@@ -47,14 +49,20 @@ body {
   font-family: var(--font-body);
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+  caret-color: var(--accent-sky);
 }
 
-.font-mono-tech {
+::selection {
+  background: rgba(56, 189, 248, 0.28);
+  color: var(--text-primary);
+}
+
+/* Strictly for measurements, percentages, version numbers, and code/URLs */
+.font-data {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-/* Master molded instrument shell */
 .instrument-shell {
   background: var(--shell-bg);
   border: 1px solid var(--shell-border);
@@ -64,33 +72,34 @@ body {
     0 20px 44px -12px rgba(2, 6, 23, 0.45);
 }
 
-/* Recessed telemetry bay (no nested card) */
 .recessed-bay {
   background: var(--surface-recessed);
   border: 1px solid var(--hairline);
-  box-shadow: inset 0 2px 6px rgba(2, 6, 23, 0.18);
+  box-shadow: inset 0 2px 5px rgba(2, 6, 23, 0.16);
 }
 
-/* Tactile segmented switch track */
 .switch-track {
   background: var(--surface-track);
   border: 1px solid var(--hairline);
-  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.28);
+  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.24);
 }
 
-/* Individual tactile keycap switch */
 .tactile-switch {
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-secondary);
-  transition-property: background-color, border-color, color, box-shadow;
+  transition-property: background-color, border-color, color, box-shadow, transform;
   transition-duration: 160ms;
   transition-timing-function: var(--ease-out-expo);
 }
 
-.tactile-switch:hover:not([data-active="true"]) {
-  background: rgba(148, 163, 184, 0.09);
+.tactile-switch:hover:not([data-active="true"]):not(:disabled) {
+  background: rgba(148, 163, 184, 0.11);
   color: var(--text-primary);
+}
+
+.tactile-switch:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 
 .tactile-switch[data-active="true"] {
@@ -102,38 +111,29 @@ body {
     0 2px 6px var(--bevel-shadow);
 }
 
-/* Instant 0ms focus ring for keyboard accessibility */
+.tactile-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid #38bdf8;
+  outline: 2px solid var(--accent-sky);
   outline-offset: 2px;
   transition: none !important;
 }
 
-/* Restrained LED pulse */
 @keyframes led-breathe {
   0%, 100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.45;
+    opacity: 0.48;
   }
 }
 
 .led-pulse {
   animation: led-breathe 2.2s ease-in-out infinite;
-}
-
-/* Subtle scrollbar */
-::-webkit-scrollbar {
-  width: 4px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
-  border-radius: 9999px;
 }
 
 @media (prefers-reduced-motion: reduce) {
