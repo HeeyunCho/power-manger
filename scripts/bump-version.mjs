@@ -67,6 +67,6 @@ if (shouldTag) {
     stdio: "inherit",
   });
   execSync(`git commit -m "chore(release): v${next}"`, { stdio: "inherit" });
-  execSync(`git tag v${next}`, { stdio: "inherit" });
-  console.log(`Created commit and tag v${next}. Push with: git push --follow-tags`);
+  execSync(`git tag -a v${next} -m "Release v${next}"`, { stdio: "inherit" });
+  console.log(`Created commit and annotated tag v${next}. Push with: git push --follow-tags`);
 }
