@@ -175,12 +175,22 @@ export default function App() {
   const renderTelemetryBay = () => {
     if (status.sleepCountdownSecs !== null) {
       return (
-        <div className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3">
+        <div
+          aria-live="polite"
+          className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3"
+        >
           <div className="flex items-center gap-2.5">
-            <span className="led-pulse h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+            <span
+              aria-hidden="true"
+              className="led-pulse h-2 w-2 shrink-0 rounded-full bg-amber-400"
+            />
             <div>
               <div className="flex items-center gap-1.5 text-xs font-semibold">
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+                <ShieldAlert
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="h-3.5 w-3.5 text-amber-400"
+                />
                 <span>
                   {t.statusCountdown}{" "}
                   <span className="font-data text-amber-400">
@@ -197,7 +207,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleCancelCountdown}
-            className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/25 active:translate-y-[0.5px]"
+            className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/25 active:opacity-80"
           >
             {t.cancelSleep}
           </button>
@@ -227,9 +237,15 @@ export default function App() {
         : t.screenNormal;
 
     return (
-      <div className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3">
+      <div
+        aria-live="polite"
+        className="recessed-bay flex items-center justify-between rounded-xl px-3.5 py-3"
+      >
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${ledColor}`} />
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${ledColor}`}
+          />
           <div className="min-w-0">
             <div className="truncate text-xs font-semibold tracking-tight">
               {headline}
@@ -302,15 +318,36 @@ export default function App() {
       },
     ];
 
+    const handleRadioKeyDown = (
+      e: React.KeyboardEvent<HTMLButtonElement>,
+      idx: number
+    ) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      const nextIdx =
+        e.key === "ArrowRight"
+          ? (idx + 1) % modes.length
+          : (idx - 1 + modes.length) % modes.length;
+      handleSelectMode(source, modes[nextIdx].id);
+    };
+
     return (
       <section className="space-y-2">
         <div className="flex items-center justify-between px-0.5">
           <Tooltip text={sectionTip}>
             <div className="flex cursor-help items-center gap-2 leading-none">
               {source === "ac" ? (
-                <Plug className="h-3.5 w-3.5 text-sky-400" />
+                <Plug
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="h-3.5 w-3.5 shrink-0 text-sky-400"
+                />
               ) : (
-                <Battery className="h-3.5 w-3.5 text-emerald-400" />
+                <Battery
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                />
               )}
               <span className="text-xs font-semibold tracking-tight">
                 {title}
@@ -320,7 +357,10 @@ export default function App() {
 
           {isCurrentSource ? (
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--accent-sky)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-sky)]" />
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-sky)]"
+              />
               {t.activeBadge}
             </span>
           ) : (
@@ -335,7 +375,7 @@ export default function App() {
           aria-label={title}
           className="switch-track grid grid-cols-3 gap-1 rounded-xl p-1"
         >
-          {modes.map((m) => {
+          {modes.map((m, idx) => {
             const Icon = m.icon;
             const active = selectedMode === m.id;
             return (
@@ -347,15 +387,23 @@ export default function App() {
                   disabled={busyAction}
                   data-active={active}
                   onClick={() => handleSelectMode(source, m.id)}
+                  onKeyDown={(e) => handleRadioKeyDown(e, idx)}
                   className="tactile-switch relative flex w-full flex-col items-center justify-center gap-1 rounded-lg px-2 py-2.5 text-[11px] font-medium leading-tight"
                 >
                   <span
+                    aria-hidden="true"
                     className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full transition-opacity duration-150 ${
                       active ? `${m.dotColor} opacity-100` : "opacity-0"
                     }`}
                   />
-                  <Icon className="h-3.5 w-3.5" />
-                  <span className="truncate">{m.label}</span>
+                  <Icon
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                  <span className="min-w-0 max-w-full whitespace-nowrap truncate">
+                    {m.label}
+                  </span>
                 </button>
               </Tooltip>
             );
@@ -377,7 +425,11 @@ export default function App() {
           data-tauri-drag-region
         >
           <div className="recessed-bay flex h-6 w-6 items-center justify-center rounded-md">
-            <Power className="h-3.5 w-3.5 text-[var(--accent-sky)]" />
+            <Power
+              aria-hidden="true"
+              strokeWidth={1.75}
+              className="h-3.5 w-3.5 text-[var(--accent-sky)]"
+            />
           </div>
           <div className="flex items-center gap-2" data-tauri-drag-region>
             <span
@@ -388,9 +440,17 @@ export default function App() {
             </span>
             <span className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
               {isAc ? (
-                <BatteryCharging className="h-3 w-3 text-[var(--accent-sky)]" />
+                <BatteryCharging
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="h-3 w-3 shrink-0 text-[var(--accent-sky)]"
+                />
               ) : (
-                <Battery className="h-3 w-3 text-[var(--accent-emerald)]" />
+                <Battery
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="h-3 w-3 shrink-0 text-[var(--accent-emerald)]"
+                />
               )}
               {isAc ? t.acShort : t.dcShort}
             </span>
@@ -404,8 +464,9 @@ export default function App() {
           >
             <button
               type="button"
+              aria-pressed={trayVisible}
               onClick={() => handlePatchSettings({ trayVisible: !trayVisible })}
-              className={`rounded-md p-1.5 transition-colors duration-150 active:translate-y-[0.5px] ${
+              className={`rounded-md p-1.5 transition-colors duration-150 active:opacity-75 ${
                 trayVisible
                   ? "text-[var(--accent-sky)] hover:bg-sky-400/10"
                   : "text-[var(--text-muted)] hover:bg-slate-500/15"
@@ -413,9 +474,9 @@ export default function App() {
               aria-label="Toggle tray icon"
             >
               {trayVisible ? (
-                <Eye className="h-3.5 w-3.5" />
+                <Eye aria-hidden="true" strokeWidth={1.75} className="h-3.5 w-3.5" />
               ) : (
-                <EyeOff className="h-3.5 w-3.5" />
+                <EyeOff aria-hidden="true" strokeWidth={1.75} className="h-3.5 w-3.5" />
               )}
             </button>
           </Tooltip>
@@ -426,10 +487,10 @@ export default function App() {
               onClick={() =>
                 handlePatchSettings({ language: lang === "en" ? "ko" : "en" })
               }
-              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:translate-y-[0.5px]"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:opacity-75"
               aria-label="Switch language"
             >
-              <Languages className="h-3.5 w-3.5" />
+              <Languages aria-hidden="true" strokeWidth={1.75} className="h-3.5 w-3.5" />
             </button>
           </Tooltip>
 
@@ -439,14 +500,15 @@ export default function App() {
           >
             <button
               type="button"
+              aria-expanded={view === "settings"}
               onClick={() => setView(view === "main" ? "settings" : "main")}
-              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:translate-y-[0.5px]"
+              className="rounded-md p-1.5 text-[var(--text-secondary)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:opacity-75"
               aria-label={view === "main" ? t.settingsTitle : t.tipBack}
             >
               {view === "main" ? (
-                <Settings className="h-3.5 w-3.5" />
+                <Settings aria-hidden="true" strokeWidth={1.75} className="h-3.5 w-3.5" />
               ) : (
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft aria-hidden="true" strokeWidth={1.75} className="h-3.5 w-3.5" />
               )}
             </button>
           </Tooltip>
@@ -455,10 +517,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => invoke("hide_popover")}
-              className="rounded-md p-1.5 text-[var(--text-muted)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:translate-y-[0.5px]"
+              className="rounded-md p-1.5 text-[var(--text-muted)] transition-colors duration-150 hover:bg-slate-500/15 hover:text-[var(--text-primary)] active:opacity-75"
               aria-label="Hide window"
             >
-              <X className="h-3.5 w-3.5" />
+              <X aria-hidden="true" strokeWidth={1.75} className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
@@ -482,7 +544,7 @@ export default function App() {
       )}
 
       {/* Body */}
-      <main className="flex-1 space-y-4 overflow-y-auto p-4">
+      <main className="flex-1 space-y-4 overflow-y-auto scroll-py-3 p-4">
         {view === "main" ? (
           <>
             {renderTelemetryBay()}
@@ -524,16 +586,21 @@ export default function App() {
                   {t.noAgents}
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {status.busyAgents.map((a, idx) => (
                     <span
                       key={`b-${a.pid}-${idx}`}
-                      className="recessed-bay inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-primary)]"
+                      className="recessed-bay inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--text-primary)]"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-sky)]" />
-                      <span>{a.name}</span>
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-sky)]"
+                      />
+                      <span className="min-w-0 whitespace-nowrap truncate">
+                        {a.name}
+                      </span>
                       {a.source === "process" ? (
-                        <span className="font-data text-[10px] text-[var(--text-muted)]">
+                        <span className="font-data shrink-0 text-[11px] text-[var(--text-muted)]">
                           {a.cpuPercent}%
                         </span>
                       ) : null}
@@ -542,10 +609,15 @@ export default function App() {
                   {status.idleAgents.map((a, idx) => (
                     <span
                       key={`i-${a.pid}-${idx}`}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[var(--hairline)] px-2 py-1 text-[11px] text-[var(--text-muted)]"
+                      className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-[var(--hairline)] px-2 py-1 text-[11px] text-[var(--text-muted)]"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-slate-500/60" />
-                      {a.name} · {t.idleLabel}
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500/60"
+                      />
+                      <span className="min-w-0 whitespace-nowrap truncate">
+                        {a.name} · {t.idleLabel}
+                      </span>
                     </span>
                   ))}
                 </div>
@@ -695,11 +767,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSaveTargets}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-[var(--accent-sky)] transition-colors duration-150 hover:bg-sky-500/25 active:translate-y-[0.5px]"
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-[var(--accent-sky)] transition-colors duration-150 hover:bg-sky-500/25 active:opacity-80"
                 >
                   {savedTargets ? (
                     <>
-                      <Check className="h-3.5 w-3.5" /> {t.savedLabel}
+                      <Check aria-hidden="true" strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" /> {t.savedLabel}
                     </>
                   ) : (
                     t.saveTargets
@@ -723,11 +795,11 @@ export default function App() {
                 >
                   {copied ? (
                     <>
-                      <Check className="h-3 w-3" /> {t.copied}
+                      <Check aria-hidden="true" strokeWidth={1.75} className="h-3 w-3 shrink-0" /> {t.copied}
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3 w-3" /> curl
+                      <Copy aria-hidden="true" strokeWidth={1.75} className="h-3 w-3 shrink-0" /> curl
                     </>
                   )}
                 </button>
@@ -741,7 +813,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => invoke("quit_app")}
-              className="w-full rounded-xl border border-rose-500/35 bg-rose-500/10 py-2.5 text-xs font-semibold text-rose-400 transition-colors duration-150 hover:bg-rose-500/20 active:translate-y-[0.5px]"
+              className="w-full rounded-xl border border-rose-500/35 bg-rose-500/10 py-2.5 text-xs font-semibold text-rose-400 transition-colors duration-150 hover:bg-rose-500/20 active:opacity-80"
             >
               {t.quitApp}
             </button>

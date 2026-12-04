@@ -18,6 +18,9 @@
   --text-muted: #4e5d73;
   --accent-sky: #0284c7;
   --accent-emerald: #059669;
+  --tooltip-bg: rgba(15, 23, 42, 0.96);
+  --tooltip-border: rgba(51, 65, 85, 0.45);
+  --tooltip-text: #f8fafc;
   --bevel-top: rgba(255, 255, 255, 0.92);
   --bevel-shadow: rgba(15, 23, 42, 0.1);
 }
@@ -36,6 +39,9 @@
     --text-muted: #8a9ab0;
     --accent-sky: #38bdf8;
     --accent-emerald: #34d399;
+    --tooltip-bg: rgba(15, 20, 29, 0.97);
+    --tooltip-border: rgba(148, 163, 184, 0.22);
+    --tooltip-text: #f1f5f9;
     --bevel-top: rgba(255, 255, 255, 0.08);
     --bevel-shadow: rgba(0, 0, 0, 0.55);
   }
@@ -84,11 +90,19 @@ body {
   box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.24);
 }
 
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
 .tactile-switch {
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-secondary);
-  transition-property: background-color, border-color, color, box-shadow, transform;
+  transition-property: background-color, border-color, color, box-shadow, opacity;
   transition-duration: 160ms;
   transition-timing-function: var(--ease-out-expo);
 }
@@ -99,7 +113,8 @@ body {
 }
 
 .tactile-switch:active:not(:disabled) {
-  transform: translateY(0.5px);
+  opacity: 0.85;
+  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.35);
 }
 
 .tactile-switch[data-active="true"] {
