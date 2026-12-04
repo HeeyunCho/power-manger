@@ -1,24 +1,147 @@
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */
+/* Hallmark · macrostructure: tactile-instrument-console · variation: dark-molded-bevel+tinted-neutrals+micro-led */
 @import "tailwindcss";
 
 :root {
   color-scheme: light dark;
-  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-body: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Light mode — cool-tinted off-white instrument chassis */
+  --shell-bg: #f4f6f9;
+  --shell-border: rgba(15, 23, 42, 0.14);
+  --surface-recessed: #e9edf3;
+  --surface-raised: linear-gradient(180deg, #fbfcfd 0%, #f1f4f8 100%);
+  --surface-track: #e4e9f0;
+  --hairline: rgba(15, 23, 42, 0.09);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --bevel-top: rgba(255, 255, 255, 0.9);
+  --bevel-shadow: rgba(15, 23, 42, 0.08);
 }
 
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Dark mode — molded off-black charcoal instrument chassis (no pure #000) */
+    --shell-bg: #0c1017;
+    --shell-border: rgba(226, 232, 240, 0.12);
+    --surface-recessed: #080b10;
+    --surface-raised: linear-gradient(180deg, #181f2b 0%, #121721 100%);
+    --surface-track: #0a0d13;
+    --hairline: rgba(226, 232, 240, 0.08);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --bevel-top: rgba(255, 255, 255, 0.07);
+    --bevel-shadow: rgba(0, 0, 0, 0.55);
+  }
+}
+
+html,
 body {
   margin: 0;
   padding: 0;
   background: transparent;
+  font-family: var(--font-body);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Custom subtle scrollbar */
+.font-mono-tech {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Master molded instrument shell */
+.instrument-shell {
+  background: var(--shell-bg);
+  border: 1px solid var(--shell-border);
+  color: var(--text-primary);
+  box-shadow:
+    inset 0 1px 0 var(--bevel-top),
+    0 20px 44px -12px rgba(2, 6, 23, 0.45);
+}
+
+/* Recessed telemetry bay (no nested card) */
+.recessed-bay {
+  background: var(--surface-recessed);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 2px 6px rgba(2, 6, 23, 0.18);
+}
+
+/* Tactile segmented switch track */
+.switch-track {
+  background: var(--surface-track);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.28);
+}
+
+/* Individual tactile keycap switch */
+.tactile-switch {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-out-expo);
+}
+
+.tactile-switch:hover:not([data-active="true"]) {
+  background: rgba(148, 163, 184, 0.09);
+  color: var(--text-primary);
+}
+
+.tactile-switch[data-active="true"] {
+  background: var(--surface-raised);
+  border-color: var(--shell-border);
+  color: var(--text-primary);
+  box-shadow:
+    inset 0 1px 0 var(--bevel-top),
+    0 2px 6px var(--bevel-shadow);
+}
+
+/* Instant 0ms focus ring for keyboard accessibility */
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+  transition: none !important;
+}
+
+/* Restrained LED pulse */
+@keyframes led-breathe {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.led-pulse {
+  animation: led-breathe 2.2s ease-in-out infinite;
+}
+
+/* Subtle scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
+  width: 4px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.28);
   border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

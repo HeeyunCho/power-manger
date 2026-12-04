@@ -1,9 +1,10 @@
 use crate::state::{EngineStatus, PowerMode};
+use std::sync::{Mutex, OnceLock};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition,
+    AppHandle, Emitter, Manager, PhysicalPosition,
 };
 
 pub const TRAY_ID: &str = "power-manger-tray";
@@ -11,6 +12,34 @@ pub const TRAY_ID: &str = "power-manger-tray";
 const ICON_ON: &[u8] = include_bytes!("../icons/tray-on.png");
 const ICON_AGENT: &[u8] = include_bytes!("../icons/tray-agent.png");
 const ICON_OFF: &[u8] = include_bytes!("../icons/tray-off.png");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayIconKind {
+    On,
+    Agent,
+    Off,
+}
+
+static LAST_ICON: Mutex<Option<TrayIconKind>> = Mutex::new(None);
+static LAST_TOOLTIP: OnceLock<Mutex<String>> = OnceLock::new();
+
+fn cached_icon(kind: TrayIconKind) -> Option<Image<'static>> {
+    static IMG_ON: OnceLock<Option<Image<'static>>> = OnceLock::new();
+    static IMG_AGENT: OnceLock<Option<Image<'static>>> = OnceLock::new();
+    static IMG_OFF: OnceLock<Option<Image<'static>>> = OnceLock::new();
+
+    match kind {
+        TrayIconKind::On => IMG_ON
+            .get_or_init(|| Image::from_bytes(ICON_ON).ok().map(|i| i.to_owned()))
+            .clone(),
+        TrayIconKind::Agent => IMG_AGENT
+            .get_or_init(|| Image::from_bytes(ICON_AGENT).ok().map(|i| i.to_owned()))
+            .clone(),
+        TrayIconKind::Off => IMG_OFF
+            .get_or_init(|| Image::from_bytes(ICON_OFF).ok().map(|i| i.to_owned()))
+            .clone(),
+    }
+}
 
 pub fn setup_tray(app: &AppHandle, initially_visible: bool) -> tauri::Result<()> {
     let icon = Image::from_bytes(ICON_AGENT)?;
@@ -105,20 +134,27 @@ pub fn update_tray_appearance(app: &AppHandle, status: &EngineStatus) {
         return;
     };
 
-    let bytes = if status.is_keeping_awake {
+    let kind = if status.is_keeping_awake {
         match status.active_mode {
-            PowerMode::AlwaysOn => ICON_ON,
-            PowerMode::AgentAware => ICON_AGENT,
-            PowerMode::Default => ICON_OFF,
+            PowerMode::AlwaysOn => TrayIconKind::On,
+            PowerMode::AgentAware => TrayIconKind::Agent,
+            PowerMode::Default => TrayIconKind::Off,
         }
     } else if status.active_mode == PowerMode::AgentAware {
-        ICON_AGENT
+        TrayIconKind::Agent
     } else {
-        ICON_OFF
+        TrayIconKind::Off
     };
 
-    if let Ok(img) = Image::from_bytes(bytes) {
-        let _ = tray.set_icon(Some(img));
+    // Only call Win32 Shell_NotifyIconW when icon actually changes
+    {
+        let mut last = LAST_ICON.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != Some(kind) {
+            if let Some(img) = cached_icon(kind) {
+                let _ = tray.set_icon(Some(img));
+                *last = Some(kind);
+            }
+        }
     }
 
     let source_label = match status.power_source {
@@ -139,7 +175,12 @@ pub fn update_tray_appearance(app: &AppHandle, status: &EngineStatus) {
     };
 
     let tooltip = format!("Power Manager • {source_label} • {mode_label} • {state_label}");
-    let _ = tray.set_tooltip(Some(&tooltip));
+    let tip_lock = LAST_TOOLTIP.get_or_init(|| Mutex::new(String::new()));
+    let mut last_tip = tip_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if *last_tip != tooltip {
+        let _ = tray.set_tooltip(Some(&tooltip));
+        *last_tip = tooltip;
+    }
 }
 
 pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
@@ -169,6 +210,14 @@ pub fn toggle_popover(app: &AppHandle, click_pos: Option<PhysicalPosition<f64>>)
     position_popover(&win, click_pos);
     let _ = win.show();
     let _ = win.set_focus();
+
+    // Immediately push latest cached status when popover opens
+    if let Some(shared) = app.try_state::<crate::SharedApp>() {
+        let guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(status) = &guard.last_status {
+            let _ = app.emit("power-status-updated", status);
+        }
+    }
 }
 
 pub fn position_popover(

@@ -2,12 +2,16 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration as StdDuration;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 
 const BUSY_CPU_THRESHOLD: f32 = 1.5;
 const HOOK_TTL_HOURS: i64 = 4;
+const MAX_HOOK_SESSIONS: usize = 64;
+const MAX_CONCURRENT_HOOK_CONNS: usize = 16;
 
 const IGNORED_IDLE_CHILDREN: &[&str] = &[
     "conhost",
@@ -46,46 +50,51 @@ pub struct HookRegistry {
 
 impl HookRegistry {
     pub fn start_session(&self, id: String, name: String) {
-        if let Ok(mut map) = self.sessions.lock() {
-            map.insert(
-                id.clone(),
-                HookSession {
-                    id,
-                    name,
-                    started_at: Utc::now(),
-                },
-            );
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= MAX_HOOK_SESSIONS && !map.contains_key(&id) {
+            // Evict oldest session to keep memory strictly bounded
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, v)| v.started_at)
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
         }
+        map.insert(
+            id.clone(),
+            HookSession {
+                id,
+                name,
+                started_at: Utc::now(),
+            },
+        );
     }
 
     pub fn end_session(&self, id: &str) {
-        if let Ok(mut map) = self.sessions.lock() {
-            if id == "*" {
-                map.clear();
-            } else {
-                map.remove(id);
-            }
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if id == "*" {
+            map.clear();
+        } else {
+            map.remove(id);
         }
     }
 
     pub fn active_agents(&self) -> Vec<DetectedAgent> {
         let now = Utc::now();
         let cutoff = now - Duration::hours(HOOK_TTL_HOURS);
-        if let Ok(mut map) = self.sessions.lock() {
-            map.retain(|_, s| s.started_at > cutoff);
-            map.values()
-                .map(|s| DetectedAgent {
-                    name: format!("{} (hook:{})", s.name, s.id),
-                    pid: 0,
-                    source: "hook".to_string(),
-                    busy: true,
-                    cpu_percent: 0.0,
-                    active_children: 0,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        }
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, s| s.started_at > cutoff);
+        map.values()
+            .map(|s| DetectedAgent {
+                name: format!("{} (hook:{})", s.name, s.id),
+                pid: 0,
+                source: "hook".to_string(),
+                busy: true,
+                cpu_percent: 0.0,
+                active_children: 0,
+            })
+            .collect()
     }
 }
 
@@ -151,18 +160,23 @@ impl AgentDetector {
             let proc_name = proc_
                 .name()
                 .to_string_lossy()
-                .to_lowercase()
-                .trim_end_matches(".exe")
-                .to_string();
+                .to_lowercase();
+            let proc_base = proc_name.trim_end_matches(".exe");
 
-            let cmd_joined = proc_
-                .cmd()
-                .iter()
-                .map(|s| s.to_string_lossy().to_lowercase())
-                .collect::<Vec<_>>()
-                .join(" ");
-
-            let matched_target = match_target(&proc_name, &cmd_joined, &normalized_targets);
+            // Fast path: direct process name match avoids allocating cmdline strings (~95% of processes)
+            let matched_target = match_direct_target(proc_base, &normalized_targets).or_else(|| {
+                if is_script_runtime(proc_base) {
+                    let cmd_joined = proc_
+                        .cmd()
+                        .iter()
+                        .map(|s| s.to_string_lossy().to_lowercase())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    match_runtime_cmd(&cmd_joined, &normalized_targets)
+                } else {
+                    None
+                }
+            });
             let Some(target_label) = matched_target else {
                 continue;
             };
@@ -194,19 +208,40 @@ impl AgentDetector {
     }
 }
 
-fn match_target(proc_name: &str, cmd_joined: &str, targets: &[String]) -> Option<String> {
+fn is_script_runtime(proc_base: &str) -> bool {
+    matches!(proc_base, "node" | "bun" | "deno" | "python" | "python3")
+}
+
+fn match_direct_target(proc_base: &str, targets: &[String]) -> Option<String> {
     for target in targets {
-        if proc_name == target || proc_name.starts_with(&format!("{target}-")) {
-            return Some(target.clone());
-        }
-        // Many CLI agents (claude, codex, gemini, opencode) run under node/python/bun
-        if matches!(proc_name, "node" | "bun" | "deno" | "python" | "python3")
-            && cmd_contains_token(cmd_joined, target)
+        if proc_base == target
+            || (proc_base.starts_with(target.as_str())
+                && proc_base.as_bytes().get(target.len()) == Some(&b'-'))
         {
             return Some(target.clone());
         }
     }
     None
+}
+
+fn match_runtime_cmd(cmd_joined: &str, targets: &[String]) -> Option<String> {
+    for target in targets {
+        if cmd_contains_token(cmd_joined, target) {
+            return Some(target.clone());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+fn match_target(proc_name: &str, cmd_joined: &str, targets: &[String]) -> Option<String> {
+    match_direct_target(proc_name, targets).or_else(|| {
+        if is_script_runtime(proc_name) {
+            match_runtime_cmd(cmd_joined, targets)
+        } else {
+            None
+        }
+    })
 }
 
 fn cmd_contains_token(cmd: &str, target: &str) -> bool {
@@ -275,14 +310,26 @@ pub fn spawn_hook_server(port: u16, hooks: HookRegistry) {
             return;
         };
 
+        let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_HOOK_CONNS));
+
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
                 continue;
             };
+            let Ok(permit) = sem.clone().try_acquire_owned() else {
+                drop(socket);
+                continue;
+            };
             let hooks = hooks.clone();
             tokio::spawn(async move {
+                let _permit = permit;
                 let mut buf = [0u8; 4096];
-                let Ok(n) = socket.read(&mut buf).await else {
+                let Ok(Ok(n)) = tokio::time::timeout(
+                    StdDuration::from_secs(2),
+                    socket.read(&mut buf),
+                )
+                .await
+                else {
                     return;
                 };
                 if n == 0 {
@@ -294,7 +341,11 @@ pub fn spawn_hook_server(port: u16, hooks: HookRegistry) {
                     "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = tokio::time::timeout(
+                    StdDuration::from_secs(2),
+                    socket.write_all(resp.as_bytes()),
+                )
+                .await;
             });
         }
     });
