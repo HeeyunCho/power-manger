@@ -8,6 +8,7 @@ use tauri::{
 };
 
 pub const TRAY_ID: &str = "power-manger-tray";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ICON_ON: &[u8] = include_bytes!("../icons/tray-on.png");
 const ICON_AGENT: &[u8] = include_bytes!("../icons/tray-agent.png");
@@ -48,7 +49,7 @@ pub fn setup_tray(app: &AppHandle, initially_visible: bool) -> tauri::Result<()>
 
     let _tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip("Power Manager")
+        .tooltip(&format!("Power Manager v{APP_VERSION}"))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -98,6 +99,14 @@ pub fn setup_tray(app: &AppHandle, initially_visible: bool) -> tauri::Result<()>
 }
 
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let header = MenuItem::with_id(
+        app,
+        "version_header",
+        &format!("Power Manager v{APP_VERSION}"),
+        false,
+        None::<&str>,
+    )?;
+    let sep0 = PredefinedMenuItem::separator(app)?;
     let m_agent = MenuItem::with_id(
         app,
         "mode_agent_aware",
@@ -125,7 +134,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     Menu::with_items(
         app,
-        &[&m_agent, &m_always, &m_default, &sep1, &m_toggle, &m_quit],
+        &[&header, &sep0, &m_agent, &m_always, &m_default, &sep1, &m_toggle, &m_quit],
     )
 }
 
@@ -174,7 +183,7 @@ pub fn update_tray_appearance(app: &AppHandle, status: &EngineStatus) {
         "Normal".to_string()
     };
 
-    let tooltip = format!("Power Manager • {source_label} • {mode_label} • {state_label}");
+    let tooltip = format!("Power Manager v{APP_VERSION} • {source_label} • {mode_label} • {state_label}");
     let tip_lock = LAST_TOOLTIP.get_or_init(|| Mutex::new(String::new()));
     let mut last_tip = tip_lock.lock().unwrap_or_else(|e| e.into_inner());
     if *last_tip != tooltip {
