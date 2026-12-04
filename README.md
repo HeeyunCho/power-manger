@@ -24,8 +24,8 @@ A lightweight, tactile Windows 11 desktop utility for effortless power-plan, kee
   - **Original lid-action snapshot & restore**: Snapshots your Windows AC/DC `LIDACTION` via `powercfg /qh` before overriding it, and restores it cleanly on Default mode, app exit, or crash recovery.
 - **System Tray, Version Display & Localization**:
   - Dynamic tray icon reflecting **Always-On** (green), **Agent-Aware** (sky-blue), and **Default** (muted gray), plus a one-click **Tray Icon ON/OFF** toggle (falls back to a taskbar window when hidden).
-  - Current version (`vX.Y.Z`) displayed in the **tray hover tooltip** (`Power Manager v0.1.0 • AC • Agent-Aware • Awake`), at the top of the **right-click tray menu**, and in the **Settings** header.
-  - Instant **English / 한국어** toggle, automatic Windows Light/Dark theme, optional **Run at Windows Startup**, and single-instance guard.
+  - Current version (`vX.Y.Z`) displayed in the **tray hover tooltip** (`Power Manager v0.1.3 • AC • Agent-Aware • Awake`), at the top of the **right-click tray menu**, and in the **Settings** header.
+  - Full keyboard ergonomics (`Tab`, `ArrowLeft` / `ArrowRight` inside mode tracks, `Escape` to go back or hide), ARIA live status announcements, instant **English / 한국어** toggle, automatic Windows Light/Dark theme, optional **Run at Windows Startup**, and single-instance guard.
 - **Low-Overhead Architecture**:
   - Zero steady-state `powercfg.exe` spawns (only writes when lid override state or power source changes).
   - Pre-decoded tray icons with dirty-checked tooltip/icon updates and deduplicated `SetThreadExecutionState` calls.
@@ -38,7 +38,7 @@ A lightweight, tactile Windows 11 desktop utility for effortless power-plan, kee
 
 ### Install (Windows Production Installer)
 
-Download the latest `.exe` (NSIS) or `.msi` installer from [GitHub Releases](https://github.com/HeeyunCho/power-manger/releases), or build locally:
+Download the latest `.msi` (recommended for smooth in-place upgrades on all Windows usernames, including non-ASCII paths) or `.exe` (NSIS) installer from [GitHub Releases](https://github.com/HeeyunCho/power-manger/releases), or build locally:
 
 ```powershell
 pnpm install
@@ -95,10 +95,10 @@ Invoke-RestMethod -Uri "http://127.0.0.1:47831/status"
 Use the built-in version bump script to keep `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` in sync:
 
 ```powershell
-pnpm bump patch        # 0.1.0 -> 0.1.1
-pnpm bump minor        # 0.1.0 -> 0.2.0
+pnpm bump patch        # e.g. 0.1.3 -> 0.1.4
+pnpm bump minor        # e.g. 0.1.3 -> 0.2.0
 pnpm bump 1.0.0        # explicit version
-pnpm bump patch --tag  # bump, commit, and create git tag vX.Y.Z
+pnpm bump patch --tag  # bump, commit, and create annotated git tag vX.Y.Z
 ```
 
 Pushing a version tag (`git push --follow-tags`) triggers `.github/workflows/release.yml`, which runs `pnpm build` + `cargo test`, builds the Windows NSIS & MSI installers on `windows-latest`, and publishes a GitHub Release automatically.
