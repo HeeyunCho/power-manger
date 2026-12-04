@@ -1,6 +1,6 @@
 [package]
 name = "power-manger"
-version = "0.1.1"
+version = "0.1.2"
 description = "Windows desktop utility for agent-aware power & lid-close management"
 authors = ["HeeyunCho"]
 edition = "2021"
