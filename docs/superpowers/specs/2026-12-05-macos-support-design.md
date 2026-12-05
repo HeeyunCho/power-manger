@@ -1,28 +1,28 @@
 # macOS (Intel & Apple Silicon) Support — Design Specification
 
 **Date**: 2026-12-05
-**Status**: Approved for Spec Review
-**Scope**: Add native macOS support for both Apple Silicon (`aarch64-apple-darwin`) and Intel (`x86_64-apple-darwin`) to `power-manger`, distributed as a Universal `.dmg`, while preserving all existing Windows 11 functionality.
+**Status**: Revised after review (rev 2)
+**Scope**: Add native macOS support for Apple Silicon (`aarch64-apple-darwin`) and Intel (`x86_64-apple-darwin`) to `power-manger`, distributed as a single Universal `.dmg`, while preserving all existing Windows 11 behavior.
 
 ---
 
 ## 1. Goals & Non-Goals
 
 ### Goals
-- Bring full core functionality of `power-manger` to macOS (Intel and Apple Silicon):
-  - Independent **With Power Adapter (AC)** and **Without Power Adapter (Battery)** profiles (`Agent-Aware`, `Always-On`, `Default`).
-  - Hybrid agent detection (process-tree CPU/child-process scan via `sysinfo` + localhost HTTP hook server on `127.0.0.1:47831`).
-  - Auto-sleep after configurable grace period when lid is closed or user is idle.
-  - Battery safety floor that forces sleep on battery regardless of mode.
-  - Zero-prompt idle keep-awake out of the box via native macOS IOKit assertions (display still turns off normally).
-  - Optional admin-authorized **Closed-Lid Override** (`pmset -a disablesleep 1/0`) for keeping a folded MacBook awake without an external display, backed by a narrowly scoped `/etc/sudoers.d/power-manger` rule and guaranteed restore on Default mode, sleep, quit, or crash recovery.
-  - Native macOS Menu Bar popover UI, Dock visibility toggle (`ActivationPolicy`), and platform-aware EN/KO copy.
-  - Single Universal `.dmg` (`universal-apple-darwin`) built in GitHub Actions alongside Windows `.exe`/`.msi` installers.
+- Bring the core feature set to macOS:
+  - Independent **AC** and **Battery** profiles (`Agent-Aware`, `Always-On`, `Default`).
+  - Hybrid agent detection (`sysinfo` process-tree scan + localhost hook server on `127.0.0.1:47831`).
+  - Auto-sleep after the grace period when the lid is closed or the user is idle.
+  - Battery safety floor that forces sleep on battery in any non-Default mode.
+  - Zero-prompt idle keep-awake via a native IOKit assertion (display still sleeps normally).
+  - Optional, admin-authorized **Closed-Lid Override** (`pmset -a disablesleep`) for keeping a folded MacBook awake without an external display, with the user's **original** value snapshotted and restored on Default mode, sleep, quit, and crash recovery.
+  - Menu bar popover, Dock visibility toggle, platform-aware EN/KO copy.
+  - One Universal `.dmg` (ad-hoc signed) built in GitHub Actions alongside the Windows `.exe`/`.msi`.
 
 ### Non-Goals
-- Apple Developer ID code signing and notarization (builds remain ad-hoc / unsigned for now).
+- Apple Developer ID signing and notarization.
 - Linux support.
-- `SMAppService` / `SMJobBless` XPC privileged daemon (incompatible with unsigned builds).
+- `SMAppService` / `SMJobBless` privileged helper (requires a signed build).
 
 ---
 
@@ -30,13 +30,14 @@
 
 ```mermaid
 flowchart TD
-    UI["React + TS Popover UI\n(Platform-aware EN/KO + macOS Closed-Lid Card)"]
-    State["RuntimeState & Background Engine\n(src-tauri/src/state.rs, lib.rs)"]
-    Tray["Tray / Menu Bar & Popover Positioning\n(src-tauri/src/tray.rs)"]
-    Agent["Hybrid Agent Detector\n(sysinfo + HTTP Hook Server)"]
-    PowerMod["Platform Power Facade\n(src-tauri/src/power/mod.rs)"]
-    Win["Windows Backend\n(power/windows.rs + power/lid.rs)\nWin32 + powercfg"]
-    Mac["macOS Backend\n(power/macos.rs)\nIOKit FFI + Optional sudoers pmset"]
+    UI["React popover UI\n(platform-aware EN/KO, macOS Closed-Lid card)"]
+    State["RuntimeState + background engine\n(state.rs, lib.rs)"]
+    Tray["Tray / menu bar + popover positioning\n(tray.rs)"]
+    Agent["Agent detector\n(sysinfo + hook server)"]
+    PowerMod["Power facade\n(power/mod.rs)"]
+    Parse["Platform-neutral parsers\n(power/powercfg_parse.rs, power/pmset_parse.rs)"]
+    Win["Windows backend\n(power/windows.rs, power/lid.rs)"]
+    Mac["macOS backend\n(power/macos.rs)\nIOKit FFI + scoped sudo pmset"]
 
     UI <--> State
     State <--> Tray
@@ -44,164 +45,173 @@ flowchart TD
     State --> PowerMod
     PowerMod -->|"cfg(windows)"| Win
     PowerMod -->|"cfg(target_os = macos)"| Mac
+    Win --> Parse
+    Mac --> Parse
 ```
 
 ---
 
 ## 3. Platform Power Subsystem (`src-tauri/src/power/`)
 
-Split `src-tauri/src/power/` into clean OS-specific modules behind a shared public facade in `power/mod.rs`:
+### 3.1 Shared facade (`power/mod.rs`)
+Keeps the existing public types and functions so callers in `lib.rs` / `state.rs` change minimally:
 
-### 3.1 Shared Facade (`src-tauri/src/power/mod.rs`)
-Retains existing types and exports:
-- `PowerSource` (`Ac`, `Dc`)
-- `SystemPowerInfo { source, battery_percent, is_charging, has_battery, user_idle_secs }`
-- `LidActionSnapshot { scheme_guid, original_ac, original_dc }`
-- `current_platform() -> &'static str` (`"windows"`, `"macos"`, or `"other"`)
-- `read_system_power_info() -> SystemPowerInfo`
-- `set_system_keep_awake(keep_awake: bool)`
-- `trigger_system_sleep() -> Result<(), String>`
-- `snapshot_lid_action() -> Result<LidActionSnapshot, String>`
-- `apply_lid_actions(ac_val: u32, dc_val: u32) -> Result<(), String>`
-- `is_closed_lid_authorized() -> bool` (always `true` on Windows; checks scoped sudoers authorization on macOS)
-- `authorize_closed_lid() -> Result<(), String>` (no-op `Ok(())` on Windows; runs one-time admin setup on macOS)
-- `revoke_closed_lid() -> Result<(), String>` (no-op `Ok(())` on Windows; restores `disablesleep 0` and removes sudoers file on macOS)
+- Types: `PowerSource`, `SystemPowerInfo`, `LidActionSnapshot`.
+- `LID_ACTION_DO_NOTHING: u32 = 0` (meaning "stay awake on lid close" on both platforms).
+- `current_platform() -> &'static str` → `"windows" | "macos" | "other"`.
+- `read_system_power_info()`, `set_system_keep_awake(bool)`, `trigger_system_sleep()`.
+- `snapshot_lid_action()`, `apply_lid_actions(ac, dc)`.
+- `is_closed_lid_authorized() -> bool` (Windows: always `true`; macOS: see §4.3; other: `false`).
+- `authorize_closed_lid()`, `revoke_closed_lid()` (Windows/other: `Ok(())` no-ops).
+- A fallback stub module for other OSes, as today.
 
-### 3.2 Windows Backend (`src-tauri/src/power/windows.rs`, `src-tauri/src/power/lid.rs`)
-- Moves existing Windows code (`GetSystemPowerStatus`, `GetLastInputInfo`, `SetThreadExecutionState`, `SetSuspendState`, `powercfg` snapshot/apply/parsers) into `power/windows.rs` with zero behavioral changes.
-- Existing `power/lid.rs` Win32 message-loop watcher remains `#[cfg(windows)]`.
+### 3.2 Platform-neutral parsers
+Pure string parsers stay compiled and tested on **every** platform so the macOS CI job still runs them:
 
-### 3.3 macOS Backend (`src-tauri/src/power/macos.rs`)
-Links macOS system frameworks directly via `#[link(name = "IOKit", kind = "framework")]` and `#[link(name = "CoreFoundation", kind = "framework")]` (no heavy Obj-C/Swift crates; compiles identically on `aarch64-apple-darwin` and `x86_64-apple-darwin`):
+- `power/powercfg_parse.rs`: existing `parse_active_scheme_guid` and `parse_lid_action_values` plus their tests, moved without changes.
+- `power/pmset_parse.rs`:
+  - `parse_sleep_disabled(pmset_g_output) -> u32`: returns `1` if a `SleepDisabled 1` line is present, otherwise `0`. `pmset -g` leaves the line out when the value is 0.
+  - `lid_pair_to_disablesleep(ac, dc) -> u32`: see §3.4.6.
+- `power/sudoers.rs`: `validate_username(&str) -> bool` (`^[A-Za-z0-9._-]+$`, non-empty, no leading `-`) and `sudoers_rule(username) -> String`.
 
-1. **Power Source & Battery (`read_system_power_info`)**:
-   - Uses `IOPSCopyPowerSourcesInfo`, `IOPSCopyPowerSourcesList`, and `IOPSGetPowerSourceDescription`.
-   - Reads `Power Source State` (`"AC Power"` vs `"Battery Power"`), `Current Capacity` / `Max Capacity` (normalized to `0..=100`), `Is Charging`, and `Type` (`"InternalBattery"`).
-   - Desktop Macs (Mac Mini, Mac Studio, iMac) with no internal battery report `PowerSource::Ac`, `has_battery: false`, `battery_percent: None`, `is_charging: false`.
-2. **User Idle Time (`read_user_idle_secs`)**:
-   - Queries `IOServiceGetMatchingService("IOHIDSystem")` → `IORegistryEntryCreateCFProperty("HIDIdleTime")` (CFNumber `i64` nanoseconds → seconds).
-   - Requires **zero** Accessibility or Input Monitoring permissions.
-3. **Keep-Awake Assertion (`set_system_keep_awake`)**:
-   - Uses `IOPMAssertionCreateWithName` with type `PreventUserIdleSystemSleep` (`kIOPMAssertionTypePreventUserIdleSystemSleep`) and level `kIOPMAssertionLevelOn` (255).
-   - Allows the display to sleep normally while keeping CPU, network, and coding agents active.
-   - Tracks the active `IOPMAssertionID` in an `AtomicU32` (plus an `AtomicBool` active flag) to deduplicate redundant calls and release via `IOPMAssertionRelease` when disabled.
-   - macOS automatically releases the assertion if the process exits unexpectedly.
-4. **Lid / Clamshell State (`LidMonitor` on macOS)**:
-   - Queries `IOPMrootDomain` via `IORegistryEntryCreateCFProperty("AppleClamshellState")` (`CFBoolean`).
-   - Returns `false` on desktop Macs where `AppleClamshellState` is absent.
-   - Queried on demand in `LidMonitor::is_lid_closed()` (fast single IORegistry lookup; no background thread or hidden window needed).
-5. **Trigger Sleep (`trigger_system_sleep`)**:
-   - Releases the keep-awake assertion first (`set_system_keep_awake(false)`).
-   - Executes `/usr/bin/pmset sleepnow` (requires no root privileges).
+### 3.3 Windows backend (`power/windows.rs`, `power/lid.rs`)
+- Move the existing Win32 calls (`GetSystemPowerStatus`, `GetLastInputInfo`, `SetThreadExecutionState`, `SetSuspendState`) and the `powercfg` runner into `power/windows.rs`. No behavior changes.
+- `power/lid.rs` keeps the Win32 message-loop watcher behind `#[cfg(windows)]`. On macOS, `LidMonitor::is_lid_closed()` queries IOKit on demand (§3.4).
+
+### 3.4 macOS backend (`power/macos.rs`)
+Hand-written FFI against `IOKit` and `CoreFoundation` (`#[link(name = "...", kind = "framework")]`). No Obj-C crates, and it compiles the same for `x86_64` and `aarch64`.
+
+1. **Power source and battery**: `IOPSCopyPowerSourcesInfo` → `IOPSCopyPowerSourcesList` → `IOPSGetPowerSourceDescription`. Read `Power Source State` (`"AC Power"` / `"Battery Power"`), `Current Capacity` / `Max Capacity` → percent clamped to `0..=100`, `Is Charging`, and `Type == "InternalBattery"`. Desktop Macs report `Ac`, `has_battery: false`, `battery_percent: None`.
+2. **User idle time**: `IOServiceGetMatchingService("IOHIDSystem")` → `HIDIdleTime` (ns → s). No Accessibility or Input Monitoring permission needed.
+3. **Keep-awake**: `IOPMAssertionCreateWithName("PreventUserIdleSystemSleep", kIOPMAssertionLevelOn, "Power Manager: agent running")`. The assertion ID is held in a `Mutex<Option<u32>>` and released with `IOPMAssertionRelease`. Repeat calls with the same desired state do nothing. macOS releases the assertion automatically if the process dies.
+4. **Lid state**: `IORegistryEntryCreateCFProperty(IOPMrootDomain, "AppleClamshellState")` → `CFBoolean`. Returns `false` when the key is missing (desktop Macs). One registry lookup per 3s tick.
+5. **Snapshot** (`snapshot_lid_action`): run `/usr/bin/pmset -g` (no root needed) → `parse_sleep_disabled`. The value is stored using the **shared lid-action encoding** (`0` = stay awake on lid close, `1` = sleep), so `state.rs` works the same on both platforms:
+   - `SleepDisabled 1` (user already keeps the Mac awake) → `original_ac = original_dc = 0`
+   - `SleepDisabled 0` / line absent (normal) → `original_ac = original_dc = 1`
+
+   `scheme_guid = "macos-pmset"`. The snapshot is taken **before we change anything**.
+6. **Apply** (`apply_lid_actions(ac, dc)`): `disablesleep` is one system-wide switch, so the pair maps to one value through `lid_pair_to_disablesleep(ac, dc) -> u32` in `pmset_parse.rs` (pure, unit-tested):
+   - If `ac == LID_ACTION_DO_NOTHING || dc == LID_ACTION_DO_NOTHING` → `disablesleep 1`
+   - otherwise → `disablesleep 0`
+
+   Because the snapshot uses the same encoding, `apply_lid_actions(snap.original_ac, snap.original_dc)` restores the user's original value exactly: `(1,1)` → `0`, `(0,0)` → `1`. Runs `/usr/bin/sudo -n /usr/bin/pmset -a disablesleep {0|1}` and errors if sudo exits non-zero.
+   This is safe because `plan_lid_sync` already re-plans on every power-source change, and it only emits a "stay awake" value for the source whose mode requires it.
+7. **Trigger sleep**: release the assertion, then run `/usr/bin/pmset sleepnow` (no root). The caller must have restored `disablesleep` first (§4.4).
 
 ---
 
-## 4. Hybrid Closed-Lid Override & Safety on macOS
+## 4. Hybrid Closed-Lid Override on macOS
 
-### 4.1 Why Hybrid?
-On macOS, `PreventUserIdleSystemSleep` prevents idle sleep (and supports Apple's native Clamshell mode when AC power + an external display are connected), but folding a standalone MacBook triggers clamshell sleep unless `pmset -a disablesleep 1` is active (which requires root).
+### 4.1 Rationale
+`PreventUserIdleSystemSleep` prevents idle sleep and works with Apple's clamshell mode (AC power + external display). A standalone MacBook still sleeps when folded unless `pmset -a disablesleep 1` is set, and that needs root.
 
-### 4.2 Config & State Machine Changes (`src-tauri/src/state.rs`, `src-tauri/src/lib.rs`)
-- **`AppConfig`**:
-  - Add `#[serde(default)] pub macos_closed_lid_enabled: bool` (default `false`). Existing Windows `config.json` files deserialize cleanly without migration.
-- **`EngineStatus`**:
-  - Add `pub platform: String` (`"windows" | "macos" | "other"`).
-  - Add `pub closed_lid_authorized: bool`.
-- **Policy Evaluation & Sync**:
-  - `RuntimeState::evaluate_tick` continues to emit `override_lid_do_nothing: bool` identically on all platforms.
-  - In `execute_lid_sync_unlocked`:
-    - On **Windows**: behavior is unchanged (`powercfg` snapshot + apply).
-    - On **macOS**: only override lid sleep when `should_override && config.macos_closed_lid_enabled && is_closed_lid_authorized()`. When restoring (`!should_override` or toggle turned off), if `lid_override_source.is_some()` or a macOS `lid_snapshot` exists, run `apply_lid_actions(1, 1)` (which executes `sudo -n /usr/bin/pmset -a disablesleep 0`).
-  - If `apply_lid_actions` fails on macOS (for example, the sudoers file was manually deleted), clear `lid_override_source`, keep the IOKit assertion active, and set `last_notice = Some("closed_lid_auth_required".to_string())`.
+> **Risk**: `disablesleep` (`SleepDisabled`) is an undocumented `pmset` key. Re-verify it on each major macOS release. It must be confirmed on macOS 26.x during the local smoke test (§8.3) before release.
 
-### 4.3 Scoped One-Time `sudoers.d` Authorization
-- **File path**: `/etc/sudoers.d/power-manger`
-- **Content** (strictly limited to the current username and two exact commands):
+### 4.2 Config and state machine (`state.rs`)
+- `AppConfig`: add `#[serde(default)] macos_closed_lid_enabled: bool` (default `false`). Existing configs deserialize unchanged.
+- `RuntimeState`: add `closed_lid_capable: bool`, **cached**:
+  - Windows: always `true`.
+  - macOS: `config.macos_closed_lid_enabled && is_closed_lid_authorized()`. Refreshed at startup, after authorize/revoke, and after any `apply_lid_actions` failure. **Never re-probed on the 3s tick**, so no extra processes.
+- `plan_lid_sync(should_override, source)` treats `should_override && !self.closed_lid_capable` as `should_override = false`. When the closed-lid override isn't available, the engine still restores any active override, and `needs_lid_snapshot` returns `false`, so no `pmset` calls happen at all.
+- `EngineStatus`: add `platform: String` and `closed_lid_authorized: bool`. `lid_override_active` keeps its current meaning.
+- On an `apply_lid_actions` failure on macOS: set `lid_override_source = None`, set `closed_lid_capable = false`, keep the IOKit assertion, and set `last_notice = "closed_lid_auth_required"`.
+
+All of this gating logic lives in `RuntimeState` so it can be unit-tested without touching the OS.
+
+### 4.3 One-time scoped `sudoers.d` authorization
+- **Path**: `/etc/sudoers.d/power-manger` (no `.` in the filename, because `#includedir` skips such files).
+- **Rule** (generated by `sudoers_rule`, after `validate_username` passes):
   ```sudoers
-  # Managed by Power Manager (power-manger)
+  # Managed by Power Manager (power-manger). Remove via Settings > Revoke.
   <username> ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
   ```
-- **Username validation**: Current username is read via `whoami` / `USER` and strictly validated against `^[a-zA-Z0-9._-]+$` before constructing the sudoers line to prevent shell/sudoers injection.
-- **Authorization flow (`authorize_macos_closed_lid` Tauri command)**:
-  1. Writes the generated rule to a temporary file, validates syntax with `visudo -cf <tmp>`, copies to `/etc/sudoers.d/power-manger` with `chown root:wheel` and `chmod 0440`, and re-validates with `visudo -cf /etc/sudoers.d/power-manger` — all inside a single native macOS admin dialog (`osascript -e 'do shell script "..." with administrator privileges'`).
-  2. If validation fails, the temporary/target file is removed before returning an error.
-  3. On success, sets `config.macos_closed_lid_enabled = true`, saves config, and triggers `run_immediate_sync`.
-- **Authorization check (`is_closed_lid_authorized`)**:
-  - Non-interactive check: verifies `/etc/sudoers.d/power-manger` exists and `sudo -n -l /usr/bin/pmset -a disablesleep 0` exits with status `0` (cached for a few seconds or refreshed on command/startup so it adds zero overhead to the 3s loop).
-- **Revoke flow (`revoke_macos_closed_lid` Tauri command)**:
-  1. Restores `pmset -a disablesleep 0` via `sudo -n` (best-effort) or inside the admin script.
-  2. Removes `/etc/sudoers.d/power-manger` via a single native admin prompt.
-  3. Sets `config.macos_closed_lid_enabled = false`, clears `lid_snapshot` and `lid_override_source`, saves config, and syncs.
+- **Username source**: `libc::getuid()` → `getpwuid` (not the `USER` env var), then validated.
+- **Authorize** (`authorize_macos_closed_lid` command):
+  1. The app writes the rule to a fresh `mktemp` file (mode `0600`).
+  2. One native admin prompt runs, via `osascript -e 'do shell script "<script>" with administrator privileges'`, a script built only from fixed strings plus the validated temp path:
+     `install -m 0440 -o root -g wheel <tmp> /etc/sudoers.d/power-manger && visudo -c || { rm -f /etc/sudoers.d/power-manger; exit 1; }`
+     It validates the **whole** sudoers config (`visudo -c`), not just the new file. That covers the `#includedir` assumption and stops a bad file from breaking `sudo` system-wide.
+  3. Delete the temp file. On success, set `macos_closed_lid_enabled = true`, refresh `closed_lid_capable`, save, and run `run_immediate_sync`.
+  4. If the user cancels the dialog (osascript error `-128`), return the error key `auth_cancelled` (not a failure notice).
+- **Authorization check** (`is_closed_lid_authorized`): `/etc/sudoers.d/power-manger` exists **and** `sudo -n -l /usr/bin/pmset -a disablesleep 0` exits `0`. Never prompts.
+- **Revoke** (`revoke_macos_closed_lid` command):
+  1. If a snapshot exists, restore it via `apply_lid_actions(snap.original_ac, snap.original_dc)` (best effort).
+  2. One admin prompt runs `rm -f /etc/sudoers.d/power-manger`.
+  3. Set `macos_closed_lid_enabled = false`, clear `lid_snapshot` and `lid_override_source`, refresh `closed_lid_capable`, save, and sync.
 
-### 4.4 Crash Recovery & Exit Safety
-- Before setting `disablesleep 1`, persist `LidActionSnapshot { scheme_guid: "macos-pmset", original_ac: 1, original_dc: 1 }` in `config.json`.
-- On `Default` mode, grace-period sleep, battery-floor sleep, `quit_app`, and `RunEvent::Exit`: always restore `disablesleep 0` and release the IOKit assertion.
-- On startup crash recovery: if `config.lid_snapshot` is present and active mode is `Default` (or `macos_closed_lid_enabled` is `false`), restore `disablesleep 0` immediately.
-
----
-
-## 5. Agent Detection on macOS (`src-tauri/src/agent/mod.rs`)
-
-- `sysinfo` already supports macOS process enumeration, parent PIDs, CPU usage, and command-line arguments.
-- Add macOS shell/helper process names to `IGNORED_IDLE_CHILDREN`: `"login"`, `"fish"`, `"osascript"`, `"caffeinate"`.
-- Ensure process-name normalization handles both Windows `.exe` suffixes and macOS binary names cleanly (e.g., `claude`, `codex`, `gemini`, `agy`, `antigravity`, `opencode`, plus `node`/`bun`/`deno`/`python3` wrappers).
-- Localhost HTTP hook server (`127.0.0.1:47831`) and `scripts/install-claude-hooks.mjs` work identically on macOS.
+### 4.4 Never-strand safety
+- **Snapshot before the first override**: the existing `needs_lid_snapshot` → `snapshot_lid_action` → persist flow runs **before** `disablesleep 1` is ever applied, so the user's real original value is on disk.
+- **Restore on**: Default mode, Agent-Aware quiet-without-sleep, grace-period sleep, battery-floor sleep, `quit_app`, `RunEvent::Exit`, and startup crash recovery. Crash recovery runs when a snapshot exists and either the active mode is `Default` or `macos_closed_lid_enabled == false`.
+- **Sleep ordering**: the engine already calls `execute_lid_sync_unlocked(false)` before `trigger_system_sleep()`. On macOS, if that restore **fails** while `disablesleep 1` is active, `pmset sleepnow` would be blocked. In that case the engine:
+  1. still calls `trigger_system_sleep()` (it works if `disablesleep` was reset some other way),
+  2. sets `last_notice = "closed_lid_restore_failed"`, which the UI shows as a persistent alert asking the user to re-authorize or run `sudo pmset -a disablesleep 0`,
+  3. surfaces the notice in the tray tooltip.
+- **Heat warning**: the Closed-Lid Override tooltip warns that a folded Mac with sleep disabled can overheat in a bag, and that the battery safety floor is the only automatic backstop.
 
 ---
 
-## 6. macOS Menu Bar, Windowing & UI/i18n
-
-### 6.1 Menu Bar & Dock (`src-tauri/src/tray.rs`, `src-tauri/src/lib.rs`, `src-tauri/tauri.conf.json`)
-- **Popover Positioning (`position_popover`)**:
-  - On **macOS** (`#[cfg(target_os = "macos")]`): position the popover directly **below** the top menu bar, horizontally centered on `click_pos.x` (or top-right if `click_pos` is `None`), clamped within the active monitor's bounds (`target_y = mon_pos.y + menu_bar_pad`, where `menu_bar_pad` accounts for scale factor / menu bar height ~32–38 logical px).
-  - On **Windows**: retain existing bottom-taskbar positioning unchanged.
-- **Activation Policy / Dock Visibility**:
-  - On macOS startup and whenever `set_tray_visibility(app, visible)` is called:
-    - `visible == true`: `app.set_activation_policy(tauri::ActivationPolicy::Accessory)` (menu-bar-only, hidden from Dock).
-    - `visible == false`: `app.set_activation_policy(tauri::ActivationPolicy::Regular)` + show & focus main window (appears in Dock so the app is never stranded).
-- **Tray Menu**:
-  - Use platform-neutral `"Mode: Default (Restore System)"` (or `"Restore macOS"` / `"Restore Windows"` via `#[cfg]`) instead of hardcoded `"Restore Windows"`.
-- **Tauri Config (`src-tauri/tauri.conf.json`)**:
-  - Add `"macOSPrivateApi": true` under `"app"` so transparent rounded popovers render properly on macOS.
-  - Add `"icons/icon.icns"` and `"icons/128x128@2x.png"` to `bundle.icon`.
-  - Keep `bundle.targets` compatible with both Windows (`nsis`, `msi`) and macOS (`dmg`, `app`) via `"all"` (or explicit CI `--bundles` flags).
-
-### 6.2 Platform-Aware UI & Copy (`src/i18n.ts`, `src/types.ts`, `src/App.tsx`)
-- Update `EngineStatus` and `AppConfig` TypeScript types in `src/types.ts` with `platform`, `closedLidAuthorized`, and `macosClosedLidEnabled`.
-- In `src/i18n.ts`, replace hardcoded Windows references with platform-aware strings (selecting macOS vs Windows phrasing via `status.platform === "macos"`), covering both `en` and `ko`:
-  - `tipDefault`, `statusDefault`, `quitApp` ("Windows" → "macOS" on macOS)
-  - `trayIconLabel`, `trayIconDesc`, `tipTrayToggleOn`, `tipTrayToggleOff` ("System Tray" / "taskbar" → "Menu Bar" / "Dock" on macOS)
-  - `autostartLabel` ("Run at Windows Startup" → "Launch at Login" on macOS)
-  - New macOS Closed-Lid Override strings: title, description, authorized/not-authorized badges, Authorize/Revoke buttons, and `closed_lid_auth_required` notice.
-- In `src/App.tsx` Settings view, render the **Closed-Lid Override** control only when `status.platform === "macos"`:
-  - Toggle switch (if not yet authorized, toggling on prompts authorization via `invoke("authorize_macos_closed_lid")`).
-  - When authorized, show an "Authorized" status indicator and a "Revoke" action (`invoke("revoke_macos_closed_lid")`).
+## 5. Agent Detection (`agent/mod.rs`)
+- `sysinfo` already supports macOS (process list, parent PIDs, CPU, command line).
+- Add `"login"`, `"fish"`, `"osascript"`, `"caffeinate"` to `IGNORED_IDLE_CHILDREN`.
+- Keep `.exe` stripping, which is harmless on macOS. Add tests for macOS command lines, e.g. `node /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js` → `claude`, and a bare `codex` binary.
+- The hook server and `scripts/install-claude-hooks.mjs` are unchanged.
 
 ---
 
-## 7. Universal Build & Release CI (Intel + Apple Silicon)
+## 6. Menu Bar, Windowing, UI & i18n
 
-- **Icons**: Generate `src-tauri/icons/icon.icns` (and `128x128@2x.png`) from the existing icon assets using `iconutil` / `sips` (or PNG resize script).
-- **GitHub Actions (`.github/workflows/release.yml`)**:
-  - Rename workflow to `Release Desktop Installers`.
-  - Keep `build-windows` (`windows-latest`, builds NSIS `.exe` + `.msi`).
-  - Add `build-macos` (`macos-latest`):
-    - Installs both `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`).
-    - Runs `pnpm build` and `cargo test --manifest-path src-tauri/Cargo.toml`.
-    - Builds a single Universal `.dmg` via `tauri-apps/tauri-action@v0` with `args: --target universal-apple-darwin --bundles dmg`.
-  - Both jobs attach artifacts to the same GitHub Release tag (`v*.*.*`).
-- **Documentation**: Update `README.md`, `CONTEXT.md`, and `PRODUCT.md` to reflect Windows 11 + macOS (Intel & Apple Silicon) support, the Universal `.dmg`, and the optional closed-lid setup.
+### 6.1 Tray and window (`tray.rs`, `lib.rs`)
+- **Popover positioning** (`position_popover`):
+  - macOS: place the popover **below** the menu bar: `target_y = mon_pos.y + (menu_bar_logical_px × scale_factor)`, with `menu_bar_logical_px = 38`. Center horizontally on `click_pos.x` (top-right when `None`), clamped to the monitor.
+  - Windows: unchanged.
+- **Dock visibility**: use `AppHandle::set_dock_visibility(bool)` (available in Tauri 2.11).
+  - At startup and in `set_tray_visibility`: `tray_visible == true` → `set_dock_visibility(false)`; `false` → `set_dock_visibility(true)`, then show and focus the window.
+  - `set_skip_taskbar` stays for Windows (it does nothing on macOS).
+- **Tray click flicker**: clicking the menu-bar icon while the popover is open fires `Focused(false)` (hide) before the click handler (toggle → show). Fix: record the time of the last focus-loss hide, and have `toggle_popover` ignore a "show" that arrives within 300 ms of it.
+- **Tray menu**: "Mode: Default (Restore Windows)" / "(Restore macOS)" chosen by `#[cfg]`.
+- **Tray icon**: reuse the existing colored PNGs (`icon_as_template(false)`) so state colors stay visible in light and dark menu bars.
+- **Autostart**: already set up with `MacosLauncher::LaunchAgent`. No change needed.
+
+### 6.2 Tauri config (`tauri.conf.json`, `Cargo.toml`)
+- `app.macOSPrivateApi: true` **and** `tauri = { features = [..., "macos-private-api"] }` in `Cargo.toml` (both required for `transparent: true` on macOS).
+- `bundle.icon`: add `icons/128x128@2x.png` and `icons/icon.icns`.
+- `bundle.targets: "all"`. CI picks bundles explicitly.
+- `bundle.macOS.signingIdentity: "-"` (ad-hoc signature, so Apple Silicon doesn't report the app as "damaged").
+- `bundle.macOS.minimumSystemVersion: "11.0"`.
+
+### 6.3 UI & i18n (`src/types.ts`, `src/i18n.ts`, `src/App.tsx`)
+- `types.ts`: add `platform: "windows" | "macos" | "other"`, `closedLidAuthorized: boolean` on `EngineStatus`, and `macosClosedLidEnabled: boolean` on `AppConfig`.
+- `i18n.ts`: keep `translations` as the Windows/base strings. Add `macOverrides: { en: Partial<...>, ko: Partial<...> }`, and export `getStrings(lang, platform)` that merges `macOverrides[lang]` over the base when `platform === "macos"`.
+  - Overridden keys: `tipDefault`, `statusDefault`, `quitApp` ("Windows" → "macOS"), `trayIconLabel`, `trayIconDesc`, `tipTrayToggleOn`, `tipTrayToggleOff` ("System Tray" / "taskbar" → "Menu Bar" / "Dock"), `autostartLabel` ("Launch at Login").
+  - New keys in both languages: `closedLidLabel`, `closedLidDesc`, `closedLidHeatWarning`, `closedLidAuthorized`, `closedLidNeedsAuth`, `closedLidAuthorize`, `closedLidRevoke`, plus notices `closed_lid_auth_required`, `closed_lid_restore_failed`, `auth_cancelled`.
+- `App.tsx`: use `getStrings(lang, status.platform)`. When `platform === "macos"`, Settings shows a **Closed-Lid Override** card: a toggle (turning it on while unauthorized calls `authorize_macos_closed_lid`), an authorization badge, a Revoke button, and a tooltip with the heat warning.
+
+---
+
+## 7. Universal Build & Release CI
+- **Icons**: generate `icon.icns` and `128x128@2x.png` from the existing artwork (`sips` + `iconutil`) and commit them.
+- **`.github/workflows/release.yml`** → rename to "Release Desktop Installers":
+  - `build-windows` (`windows-latest`): unchanged (NSIS + MSI).
+  - `build-macos` (`macos-latest`): `dtolnay/rust-toolchain@stable` with `targets: aarch64-apple-darwin,x86_64-apple-darwin`, then `pnpm build`, `cargo test`, and `tauri-apps/tauri-action@v0` with `args: --target universal-apple-darwin --bundles dmg`.
+  - Both jobs upload to the same release tag.
+- **Docs**: update `README.md`, `CONTEXT.md`, `PRODUCT.md`:
+  - Windows 11 + macOS (Intel & Apple Silicon); Universal `.dmg`.
+  - macOS config path `~/Library/Application Support/power-manger/config.json`.
+  - Closed-Lid Override setup, revoke, and heat warning.
+  - First launch of an unsigned build: right-click → Open, or `xattr -cr "/Applications/Power Manager.app"`.
+  - Replace the "macOS out of scope" statement in `PRODUCT.md`.
 
 ---
 
 ## 8. Verification Plan
-
-1. **Unit tests (`cargo test`)**:
-   - Existing Windows parser & state-machine tests continue passing.
-   - New unit tests for macOS sudoers rule generation & username validation, macOS closed-lid gating in `RuntimeState`, and macOS process matching in `agent/mod.rs`.
-2. **TypeScript & frontend checks**:
-   - `pnpm typecheck` and `pnpm build` pass cleanly with zero warnings/errors.
-3. **macOS native compilation & smoke test (local Mac)**:
-   - `cargo check --target aarch64-apple-darwin` and `cargo check --target x86_64-apple-darwin` (verifying both Apple Silicon and Intel compilation).
-   - Live smoke test of `read_system_power_info()`, `LidMonitor::is_lid_closed()`, and `set_system_keep_awake(true/false)` on this Mac (verifying real IOKit calls and zero panics/leaks).
-   - Optional Universal `.dmg` build test (`pnpm tauri build --target universal-apple-darwin --bundles dmg`) if both Rust targets are available locally.
+1. **Unit tests (`cargo test`, run on both CI OSes)**:
+   - Existing `powercfg` parser, state, and agent tests still pass on macOS (the parsers are platform-neutral).
+   - New tests: `parse_sleep_disabled` (line present / absent), `lid_pair_to_disablesleep` (override pairs → 1; snapshot `(1,1)` → 0 and `(0,0)` → 1), `validate_username` (accepts and rejects injection attempts), `sudoers_rule` format, `plan_lid_sync` with `closed_lid_capable = false` (no write, and restore still emitted when an override is active), macOS agent command-line matching.
+2. **Frontend**: `pnpm typecheck` and `pnpm build` are clean.
+3. **Local Mac (Intel, macOS 26.7.3)**:
+   - `cargo check` / `cargo test` for `x86_64-apple-darwin`.
+   - `rustup target add aarch64-apple-darwin`, then `cargo check --target aarch64-apple-darwin` (compile only).
+   - Live smoke test (`cargo run` / `pnpm tauri dev`): real battery, AC/DC, lid, and idle values appear in the popover. The assertion shows in `pmset -g assertions` when Always-On is selected and disappears in Default.
+   - Manual Closed-Lid flow: authorize → `pmset -g` shows `SleepDisabled 1` while Always-On → switch to Default restores the original → revoke removes `/etc/sudoers.d/power-manger`.
+   - Tray click flicker test and Dock visibility toggle.
+4. **Apple Silicon runtime**: can't run on this Intel Mac. Covered by the `macos-latest` (arm64) CI job's `cargo test`, plus a manual smoke test of the Universal `.dmg` on an Apple Silicon Mac before announcing the release.
