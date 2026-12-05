@@ -57,6 +57,8 @@ fn get_status(shared: tauri::State<'_, SharedApp>) -> EngineStatus {
         sleep_countdown_secs: None,
         last_notice: guard.last_notice.clone(),
         config: guard.config.clone(),
+        platform: power::current_platform().to_string(),
+        closed_lid_authorized: guard.closed_lid_authorized,
     }
 }
 
@@ -266,6 +268,8 @@ fn run_immediate_sync(app: &AppHandle) -> EngineStatus {
             sleep_countdown_secs: decision.sleep_countdown_secs,
             last_notice: guard.last_notice.clone(),
             config: guard.config.clone(),
+            platform: power::current_platform().to_string(),
+            closed_lid_authorized: guard.closed_lid_authorized,
         };
         guard.last_status = Some(status.clone());
         status
@@ -359,6 +363,8 @@ fn start_background_engine(app: AppHandle) {
                     sleep_countdown_secs: decision.sleep_countdown_secs,
                     last_notice: guard.last_notice.clone(),
                     config: guard.config.clone(),
+                    platform: power::current_platform().to_string(),
+                    closed_lid_authorized: guard.closed_lid_authorized,
                 };
                 guard.last_status = Some(status.clone());
                 status
