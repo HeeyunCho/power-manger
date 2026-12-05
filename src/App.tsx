@@ -26,7 +26,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Tooltip } from "./components/Tooltip";
-import { translations, type Lang } from "./i18n";
+import { getStrings, type Lang } from "./i18n";
 import type { EngineStatus, PowerMode, PowerSource } from "./types";
 
 export default function App() {
@@ -38,6 +38,7 @@ export default function App() {
   const [savedTargets, setSavedTargets] = useState(false);
   const [appVersion, setAppVersion] = useState("0.1.0");
   const [busyAction, setBusyAction] = useState(false);
+  const [closedLidBusy, setClosedLidBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,7 +84,7 @@ export default function App() {
   }, [view, status?.config.trayVisible]);
 
   const lang: Lang = status?.config.language === "ko" ? "ko" : "en";
-  const t = translations[lang];
+  const t = getStrings(lang, status?.platform ?? "windows");
 
   const handleSelectMode = async (source: PowerSource, mode: PowerMode) => {
     setBusyAction(true);
@@ -106,10 +107,62 @@ export default function App() {
     try {
       const updated = await invoke<EngineStatus>("update_settings", { patch });
       setStatus(updated);
-      return true;
+      return updated;
     } catch (err) {
       setErrorMsg(`${t.errorPrefix} ${String(err)}`);
-      return false;
+      return null;
+    }
+  };
+
+  const runClosedLidCommand = async (
+    command: "authorize_macos_closed_lid" | "revoke_macos_closed_lid"
+  ) => {
+    setClosedLidBusy(true);
+    setErrorMsg(null);
+    try {
+      const updated = await invoke<EngineStatus>(command);
+      setStatus(updated);
+    } catch (err) {
+      const msg = String(err);
+      if (!msg.includes("auth_cancelled")) {
+        setErrorMsg(`${t.errorPrefix} ${msg}`);
+      }
+    } finally {
+      setClosedLidBusy(false);
+    }
+  };
+
+  const handleAuthorizeClosedLid = async () => {
+    if (closedLidBusy) return;
+    await runClosedLidCommand("authorize_macos_closed_lid");
+  };
+
+  const handleRevokeClosedLid = async () => {
+    if (closedLidBusy) return;
+    await runClosedLidCommand("revoke_macos_closed_lid");
+  };
+
+  const handleToggleClosedLid = async () => {
+    if (!status || closedLidBusy) return;
+    const enabling = !status.config.macosClosedLidEnabled;
+    if (enabling && !status.closedLidAuthorized) {
+      await handleAuthorizeClosedLid();
+      return;
+    }
+    setClosedLidBusy(true);
+    let reauthNeeded = false;
+    try {
+      const updated = await handlePatchSettings({
+        macosClosedLidEnabled: enabling,
+      });
+      reauthNeeded = Boolean(
+        enabling && updated && !updated.closedLidAuthorized
+      );
+    } finally {
+      setClosedLidBusy(false);
+    }
+    if (reauthNeeded) {
+      await handleAuthorizeClosedLid();
     }
   };
 
@@ -200,7 +253,7 @@ export default function App() {
                 </span>
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                {t.lidProtected}
+                {status.lidOverrideActive ? t.lidProtected : t.screenNormal}
               </div>
             </div>
           </div>
@@ -543,6 +596,26 @@ export default function App() {
         </div>
       )}
 
+      {/* Persistent amber notice banner for macOS closed-lid auth / restore failures */}
+      {(status.lastNotice === "closed_lid_restore_failed" ||
+        status.lastNotice === "closed_lid_auth_required") && (
+        <div
+          role="alert"
+          className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/12 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300"
+        >
+          <ShieldAlert
+            aria-hidden="true"
+            strokeWidth={1.75}
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+          />
+          <span className="min-w-0">
+            {status.lastNotice === "closed_lid_restore_failed"
+              ? t.noticeRestoreFailed
+              : t.noticeAuthRequired}
+          </span>
+        </div>
+      )}
+
       {/* Body */}
       <main className="flex-1 space-y-4 overflow-y-auto scroll-py-3 p-4">
         {view === "main" ? (
@@ -688,6 +761,94 @@ export default function App() {
                   />
                 </button>
               </div>
+
+              {status.platform === "macos" && (
+                <div className="space-y-2 px-3 py-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="min-w-0 pr-3">
+                      <Tooltip text={t.closedLidHeatWarning} position="bottom">
+                        <span
+                          tabIndex={0}
+                          className="inline-flex cursor-help items-center gap-1.5 rounded text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-sky)]"
+                        >
+                          <span>{t.closedLidLabel}</span>
+                          <ShieldAlert
+                            aria-hidden="true"
+                            strokeWidth={1.75}
+                            className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                          />
+                        </span>
+                      </Tooltip>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        {t.closedLidDesc}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label={t.closedLidLabel}
+                      aria-checked={status.config.macosClosedLidEnabled}
+                      disabled={closedLidBusy}
+                      onClick={handleToggleClosedLid}
+                      className={`relative h-5 w-9 shrink-0 rounded-full border border-[var(--hairline)] transition-colors duration-150 disabled:opacity-50 ${
+                        status.config.macosClosedLidEnabled
+                          ? "bg-sky-500"
+                          : "bg-slate-600/40"
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 h-3.5 w-3.5 rounded-full bg-slate-100 shadow-sm transition-transform duration-150 ${
+                          status.config.macosClosedLidEnabled
+                            ? "translate-x-4"
+                            : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                        status.closedLidAuthorized
+                          ? "border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                          : "border-amber-500/30 bg-amber-500/12 text-amber-800 dark:text-amber-300"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          status.closedLidAuthorized
+                            ? "bg-emerald-500 dark:bg-emerald-400"
+                            : "bg-amber-500 dark:bg-amber-400"
+                        }`}
+                      />
+                      {status.closedLidAuthorized
+                        ? t.closedLidAuthorized
+                        : t.closedLidNeedsAuth}
+                    </span>
+
+                    {status.closedLidAuthorized ? (
+                      <button
+                        type="button"
+                        disabled={closedLidBusy}
+                        onClick={handleRevokeClosedLid}
+                        className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-600 transition-colors hover:bg-rose-500/20 active:opacity-80 disabled:opacity-50 dark:text-rose-400"
+                      >
+                        {t.closedLidRevoke}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={closedLidBusy}
+                        onClick={handleAuthorizeClosedLid}
+                        className="rounded-md border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-sky)] transition-colors hover:bg-sky-500/25 active:opacity-80 disabled:opacity-50"
+                      >
+                        {t.closedLidAuthorize}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Sliders */}

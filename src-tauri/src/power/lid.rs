@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "macos"))]
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -5,11 +6,13 @@ use std::sync::{
 
 #[derive(Clone)]
 pub struct LidMonitor {
+    #[cfg(not(target_os = "macos"))]
     lid_closed: Arc<AtomicBool>,
 }
 
 impl LidMonitor {
     pub fn start() -> Self {
+        #[cfg(not(target_os = "macos"))]
         let lid_closed = Arc::new(AtomicBool::new(false));
         #[cfg(windows)]
         {
@@ -21,11 +24,32 @@ impl LidMonitor {
                 })
                 .ok();
         }
-        Self { lid_closed }
+        Self {
+            #[cfg(not(target_os = "macos"))]
+            lid_closed,
+        }
     }
 
     pub fn is_lid_closed(&self) -> bool {
-        self.lid_closed.load(Ordering::Relaxed)
+        #[cfg(target_os = "macos")]
+        {
+            super::macos::is_lid_closed()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.lid_closed.load(Ordering::Relaxed)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lid_monitor_starts_and_queries_without_panicking() {
+        let monitor = LidMonitor::start();
+        let _ = monitor.is_lid_closed();
     }
 }
 

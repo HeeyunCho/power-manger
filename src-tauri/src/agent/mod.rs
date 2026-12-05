@@ -22,6 +22,10 @@ const IGNORED_IDLE_CHILDREN: &[&str] = &[
     "bash",
     "sh",
     "zsh",
+    "fish",
+    "login",
+    "osascript",
+    "caffeinate",
     "wslhost",
 ];
 
@@ -249,8 +253,12 @@ fn cmd_contains_token(cmd: &str, target: &str) -> bool {
         c.is_whitespace() || c == '/' || c == '\\' || c == '"' || c == '\'' || c == '@'
     })
     .any(|part| {
-        let cleaned = part.trim_end_matches(".js").trim_end_matches(".mjs").trim_end_matches(".cmd");
+        let cleaned = part
+            .trim_end_matches(".js")
+            .trim_end_matches(".mjs")
+            .trim_end_matches(".cmd");
         cleaned == target
+            || (cleaned.starts_with(target) && cleaned.as_bytes().get(target.len()) == Some(&b'-'))
     })
 }
 
@@ -441,6 +449,39 @@ mod tests {
             Some("claude".to_string())
         );
         assert_eq!(match_target("notepad", "notepad foo.txt", &targets), None);
+    }
+
+    #[test]
+    fn matches_macos_homebrew_and_bare_binary_agents() {
+        let targets = vec![
+            "claude".to_string(),
+            "codex".to_string(),
+            "gemini".to_string(),
+        ];
+        assert_eq!(
+            match_target(
+                "node",
+                "node /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+                &targets
+            ),
+            Some("claude".to_string())
+        );
+        assert_eq!(
+            match_target(
+                "node",
+                "node /usr/local/lib/node_modules/@google/gemini-cli/dist/index.js",
+                &targets
+            ),
+            Some("gemini".to_string())
+        );
+        assert_eq!(
+            match_target("codex", "/opt/homebrew/bin/codex", &targets),
+            Some("codex".to_string())
+        );
+        assert_eq!(
+            match_target("node", "node /usr/local/bin/claudette.js", &targets),
+            None
+        );
     }
 
     #[test]
