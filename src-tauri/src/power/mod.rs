@@ -3,34 +3,19 @@ pub mod pmset_parse;
 pub mod powercfg_parse;
 pub mod sudoers;
 
-pub use powercfg_parse::{parse_active_scheme_guid, parse_lid_action_values};
+#[cfg(windows)]
+mod windows;
 
-pub fn current_platform() -> &'static str {
-    #[cfg(windows)]
-    {
-        "windows"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "macos"
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        "other"
-    }
-}
+#[cfg(target_os = "macos")]
+mod macos;
 
 use serde::{Deserialize, Serialize};
-use std::process::Command;
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+#[allow(unused_imports)]
+pub use powercfg_parse::{parse_active_scheme_guid, parse_lid_action_values};
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-/// Windows LIDACTION values:
-/// 0 = Do nothing, 1 = Sleep, 2 = Hibernate, 3 = Shut down
+/// Shared lid-action encoding:
+/// 0 = Do nothing (stay awake on lid close), 1 = Sleep
 pub const LID_ACTION_DO_NOTHING: u32 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,172 +43,146 @@ pub struct LidActionSnapshot {
     pub original_dc: u32,
 }
 
-/// Read AC/DC power source, battery percentage, charging status, and user idle seconds.
-#[cfg(windows)]
-pub fn read_system_power_info() -> SystemPowerInfo {
-    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-    use windows_sys::Win32::System::SystemInformation::GetTickCount64;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-
-    let mut status: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
-    let ok = unsafe { GetSystemPowerStatus(&mut status) };
-
-    let (source, battery_percent, is_charging, has_battery) = if ok != 0 {
-        let source = if status.ACLineStatus == 0 {
-            PowerSource::Dc
-        } else {
-            PowerSource::Ac
-        };
-        let has_battery = (status.BatteryFlag & 128) == 0 && status.BatteryFlag != 255;
-        let battery_percent = if has_battery && status.BatteryLifePercent <= 100 {
-            Some(status.BatteryLifePercent)
-        } else {
-            None
-        };
-        let is_charging = (status.BatteryFlag & 8) != 0;
-        (source, battery_percent, is_charging, has_battery)
-    } else {
-        (PowerSource::Ac, None, false, false)
-    };
-
-    let mut last_input = LASTINPUTINFO {
-        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-        dwTime: 0,
-    };
-    let user_idle_secs = unsafe {
-        if GetLastInputInfo(&mut last_input) != 0 {
-            let now = GetTickCount64();
-            let last = last_input.dwTime as u64;
-            // Handle 32-bit dwTime wrap relative to GetTickCount64
-            let now_low32 = (now & 0xFFFF_FFFF) as u32;
-            let elapsed_ms = now_low32.wrapping_sub(last as u32) as u64;
-            elapsed_ms / 1000
-        } else {
-            0
-        }
-    };
-
-    SystemPowerInfo {
-        source,
-        battery_percent,
-        is_charging,
-        has_battery,
-        user_idle_secs,
+pub fn current_platform() -> &'static str {
+    #[cfg(windows)]
+    {
+        "windows"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        "other"
     }
 }
 
-#[cfg(not(windows))]
+/// Read AC/DC power source, battery percentage, charging status, and user idle seconds.
 pub fn read_system_power_info() -> SystemPowerInfo {
-    SystemPowerInfo {
-        source: PowerSource::Ac,
-        battery_percent: Some(100),
-        is_charging: false,
-        has_battery: true,
-        user_idle_secs: 0,
+    #[cfg(windows)]
+    {
+        windows::read_system_power_info()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::read_system_power_info()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        SystemPowerInfo {
+            source: PowerSource::Ac,
+            battery_percent: Some(100),
+            is_charging: false,
+            has_battery: true,
+            user_idle_secs: 0,
+        }
     }
 }
 
 /// Keep the system awake (without preventing display sleep) or release the lock.
-/// Deduplicates redundant Win32 calls via an atomic state tracker.
-#[cfg(windows)]
 pub fn set_system_keep_awake(keep_awake: bool) {
-    use std::sync::atomic::{AtomicI8, Ordering};
-    use windows_sys::Win32::System::Power::{
-        SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
-    };
-
-    // -1 = unknown, 0 = normal, 1 = awake
-    static LAST_STATE: AtomicI8 = AtomicI8::new(-1);
-    let desired: i8 = if keep_awake { 1 } else { 0 };
-    if LAST_STATE.swap(desired, Ordering::AcqRel) == desired {
-        return;
-    }
-
-    unsafe {
-        if keep_awake {
-            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-        } else {
-            SetThreadExecutionState(ES_CONTINUOUS);
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn set_system_keep_awake(_keep_awake: bool) {}
-
-/// Put Windows into normal Sleep (S3 / Modern Standby).
-#[cfg(windows)]
-pub fn trigger_system_sleep() -> Result<(), String> {
-    use windows_sys::Win32::System::Power::SetSuspendState;
-    // Release keep-awake lock first so sleep isn't blocked
-    set_system_keep_awake(false);
-    let ok = unsafe { SetSuspendState(0, 0, 0) };
-    if ok != 0 {
-        Ok(())
-    } else {
-        Err("SetSuspendState failed".to_string())
-    }
-}
-
-#[cfg(not(windows))]
-pub fn trigger_system_sleep() -> Result<(), String> {
-    Ok(())
-}
-
-fn run_powercfg(args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("powercfg");
-    cmd.args(args);
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    windows::set_system_keep_awake(keep_awake);
+    #[cfg(target_os = "macos")]
+    macos::set_system_keep_awake(keep_awake);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = keep_awake;
+}
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Failed to invoke powercfg: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("powercfg {:?} failed: {}", args, stderr.trim()));
+/// Put the system into sleep immediately.
+pub fn trigger_system_sleep() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::trigger_system_sleep()
     }
-
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    #[cfg(target_os = "macos")]
+    {
+        macos::trigger_system_sleep()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Ok(())
+    }
 }
 
-/// Read the active Windows power scheme GUID and its AC & DC LIDACTION values.
+/// Snapshot the current OS lid-close power configuration so it can be restored on exit.
 pub fn snapshot_lid_action() -> Result<LidActionSnapshot, String> {
-    let scheme_out = run_powercfg(&["/getactivescheme"])?;
-    let scheme_guid = parse_active_scheme_guid(&scheme_out)
-        .ok_or_else(|| "Could not parse active power scheme GUID".to_string())?;
-
-    let lid_out = run_powercfg(&["/qh", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION"])?;
-    let (original_ac, original_dc) = parse_lid_action_values(&lid_out)
-        .ok_or_else(|| "Could not parse AC/DC LIDACTION values from powercfg".to_string())?;
-
-    Ok(LidActionSnapshot {
-        scheme_guid,
-        original_ac,
-        original_dc,
-    })
+    #[cfg(windows)]
+    {
+        windows::snapshot_lid_action()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::snapshot_lid_action()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Err("Lid snapshot unsupported on this platform".to_string())
+    }
 }
 
-/// Apply AC and DC LIDACTION values to the active Windows power scheme.
+/// Apply AC and DC lid-close action values to the active OS power policy.
 pub fn apply_lid_actions(ac_val: u32, dc_val: u32) -> Result<(), String> {
-    let ac_str = ac_val.to_string();
-    let dc_str = dc_val.to_string();
+    #[cfg(windows)]
+    {
+        windows::apply_lid_actions(ac_val, dc_val)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::apply_lid_actions(ac_val, dc_val)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (ac_val, dc_val);
+        Ok(())
+    }
+}
 
-    run_powercfg(&[
-        "/setacvalueindex",
-        "SCHEME_CURRENT",
-        "SUB_BUTTONS",
-        "LIDACTION",
-        &ac_str,
-    ])?;
-    run_powercfg(&[
-        "/setdcvalueindex",
-        "SCHEME_CURRENT",
-        "SUB_BUTTONS",
-        "LIDACTION",
-        &dc_str,
-    ])?;
-    run_powercfg(&["/setactive", "SCHEME_CURRENT"])?;
-    Ok(())
+/// Check non-interactively whether closed-lid override is authorized on this OS.
+pub fn is_closed_lid_authorized() -> bool {
+    #[cfg(windows)]
+    {
+        windows::is_closed_lid_authorized()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::is_closed_lid_authorized()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        false
+    }
+}
+
+/// Request authorization for non-interactive closed-lid override (macOS scoped sudoers install).
+pub fn authorize_closed_lid() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::authorize_closed_lid()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::authorize_closed_lid()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Ok(())
+    }
+}
+
+/// Revoke closed-lid authorization (removes `/etc/sudoers.d/power-manger` on macOS).
+pub fn revoke_closed_lid() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::revoke_closed_lid()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::revoke_closed_lid()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Ok(())
+    }
 }
