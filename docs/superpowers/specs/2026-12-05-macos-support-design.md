@@ -114,7 +114,7 @@ Hand-written FFI against `IOKit` and `CoreFoundation` (`#[link(name = "...", kin
   - macOS: `config.macos_closed_lid_enabled && is_closed_lid_authorized()`. Refreshed at startup, after authorize/revoke, and after any `apply_lid_actions` failure. **Never re-probed on the 3s tick**, so no extra processes.
 - `plan_lid_sync(should_override, source)` treats `should_override && !self.closed_lid_capable` as `should_override = false`. When the closed-lid override isn't available, the engine still restores any active override, and `needs_lid_snapshot` returns `false`, so no `pmset` calls happen at all.
 - `EngineStatus`: add `platform: String` and `closed_lid_authorized: bool`. `lid_override_active` keeps its current meaning.
-- On an `apply_lid_actions` failure on macOS: set `lid_override_source = None`, set `closed_lid_capable = false`, keep the IOKit assertion, and set `last_notice = "closed_lid_auth_required"`.
+- On an `apply_lid_actions` failure on macOS: mark `closed_lid_authorized = false` (so `closed_lid_capable` becomes `false`) and keep the IOKit assertion. Leave `lid_override_source` **unchanged**: a failed override never set it, and after a failed restore it stays set so the restore is retried on the next tick. Set `last_notice` to `"closed_lid_auth_required"` (the override failed) or `"closed_lid_restore_failed"` (the restore failed). On Windows, failures stay silent and change nothing, as today.
 
 All of this gating logic lives in `RuntimeState` so it can be unit-tested without touching the OS.
 
