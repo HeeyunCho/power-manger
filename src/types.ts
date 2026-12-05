@@ -1,5 +1,6 @@
 export type PowerSource = "ac" | "dc";
 export type PowerMode = "agent_aware" | "always_on" | "default";
+export type Platform = "windows" | "macos" | "other";
 
 export interface DetectedAgent {
   name: string;
@@ -26,6 +27,7 @@ export interface AppConfig {
   trayVisible: boolean;
   language: "en" | "ko";
   lidSnapshot: LidActionSnapshot | null;
+  macosClosedLidEnabled: boolean;
 }
 
 export interface EngineStatus {
@@ -43,4 +45,6 @@ export interface EngineStatus {
   sleepCountdownSecs: number | null;
   lastNotice: string | null;
   config: AppConfig;
+  platform: Platform;
+  closedLidAuthorized: boolean;
 }

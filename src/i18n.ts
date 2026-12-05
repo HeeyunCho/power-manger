@@ -1,3 +1,5 @@
+import type { Platform } from "./types";
+
 export type Lang = "en" | "ko";
 
 export const translations = {
@@ -65,6 +67,19 @@ export const translations = {
     copied: "Copied!",
     quitApp: "Quit & Restore Windows Defaults",
     seconds: "s",
+    closedLidLabel: "Closed-Lid Override",
+    closedLidDesc:
+      "Keep MacBook awake when folded without an external display (uses pmset disablesleep).",
+    closedLidHeatWarning:
+      "Warning: A folded MacBook with sleep disabled can overheat inside a bag. The battery safety floor is the only automatic backstop. Without this enabled, idle keep-awake and AC + external display clamshell mode still work with zero prompts.",
+    closedLidAuthorized: "Authorized",
+    closedLidNeedsAuth: "Requires Admin Setup",
+    closedLidAuthorize: "Authorize",
+    closedLidRevoke: "Revoke",
+    noticeAuthRequired:
+      "Closed-Lid Override requires admin authorization in Settings. Idle keep-awake and AC + external display clamshell mode still work.",
+    noticeRestoreFailed:
+      "Failed to restore macOS sleep setting. Re-authorize Closed-Lid Override in Settings or run: sudo pmset -a disablesleep 0",
   },
   ko: {
     appTitle: "Power Manager",
@@ -128,5 +143,55 @@ export const translations = {
     copied: "복사됨!",
     quitApp: "종료 (Windows 기본 설정 복원)",
     seconds: "초",
+    closedLidLabel: "덮개 닫힘 유지 (Closed-Lid)",
+    closedLidDesc:
+      "외부 모니터 없이 덮개를 닫아도 MacBook이 잠들지 않게 유지합니다 (pmset disablesleep 사용).",
+    closedLidHeatWarning:
+      "경고: 잠자기가 비활성화된 상태로 덮개를 닫고 가방에 넣으면 과열될 수 있습니다. 배터리 안전 하한선이 유일한 자동 안전장치입니다. 이 옵션을 켜지 않아도 유휴 켜짐 유지와 전원+외부 모니터 클램쉘 모드는 관리자 암호 없이 정상 작동합니다.",
+    closedLidAuthorized: "승인됨",
+    closedLidNeedsAuth: "관리자 설정 필요",
+    closedLidAuthorize: "권한 승인",
+    closedLidRevoke: "권한 해제",
+    noticeAuthRequired:
+      "덮개 닫힘 유지를 사용하려면 설정에서 관리자 승인이 필요합니다. 유휴 켜짐 유지와 전원+외부 모니터 클램쉘 모드는 계속 작동합니다.",
+    noticeRestoreFailed:
+      "macOS 잠자기 설정 복원에 실패했습니다. 설정에서 덮개 닫힘 유지를 다시 승인하거나 다음 명령을 실행하세요: sudo pmset -a disablesleep 0",
   },
 } as const;
+
+export type Strings = Record<keyof typeof translations.en, string>;
+
+const macOverrides: Record<Lang, Partial<Strings>> = {
+  en: {
+    tipDefault: "Restore macOS default power and sleep behavior.",
+    tipTrayToggleOn:
+      "Menu bar icon is ON. Click to hide it (window will appear in Dock instead).",
+    tipTrayToggleOff:
+      "Menu bar icon is OFF. Click to show the status icon in the macOS menu bar.",
+    statusDefault: "Default Mode • macOS Power Active",
+    trayIconLabel: "Menu Bar Icon",
+    trayIconDesc: "Show ON/OFF icon in menu bar (hiding keeps app in Dock)",
+    autostartLabel: "Launch at Login",
+    quitApp: "Quit & Restore macOS Defaults",
+  },
+  ko: {
+    tipDefault: "macOS 기본 전원 및 잠자기 설정으로 복원합니다.",
+    tipTrayToggleOn:
+      "메뉴 막대 아이콘 켜짐. 클릭하면 숨기고 Dock에 표시합니다.",
+    tipTrayToggleOff:
+      "메뉴 막대 아이콘 꺼짐. 클릭하면 macOS 메뉴 막대에 상태 아이콘을 표시합니다.",
+    statusDefault: "기본 모드 • macOS 전원 설정 사용 중",
+    trayIconLabel: "메뉴 막대 아이콘",
+    trayIconDesc: "메뉴 막대에 ON/OFF 아이콘 표시 (끄면 Dock에 유지)",
+    autostartLabel: "로그인 시 자동 실행",
+    quitApp: "종료 (macOS 기본 설정 복원)",
+  },
+};
+
+export function getStrings(lang: Lang, platform: Platform): Strings {
+  const base: Strings = translations[lang];
+  if (platform === "macos") {
+    return { ...base, ...macOverrides[lang] };
+  }
+  return base;
+}
