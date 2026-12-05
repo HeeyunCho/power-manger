@@ -1,4 +1,4 @@
-name: Release Windows Installers
+name: Release Desktop Installers
 
 on:
   push:
@@ -44,6 +44,49 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Power Manager ${{ github.ref_name }}"
-          releaseBody: "Windows installers (`.exe` NSIS & `.msi`) for Power Manager ${{ github.ref_name }}."
+          releaseBody: "Desktop installers for Power Manager ${{ github.ref_name }}: Windows (`.exe` NSIS & `.msi`) and macOS Universal (`.dmg`)."
           releaseDraft: false
           prerelease: false
+          args: --bundles nsis,msi
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run checks & tests
+        run: |
+          pnpm build
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri Universal DMG
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Power Manager ${{ github.ref_name }}"
+          releaseBody: "Desktop installers for Power Manager ${{ github.ref_name }}: Windows (`.exe` NSIS & `.msi`) and macOS Universal (`.dmg`)."
+          releaseDraft: false
+          prerelease: false
+          args: --target universal-apple-darwin --bundles dmg
