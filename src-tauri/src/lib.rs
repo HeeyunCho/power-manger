@@ -1,11 +1,12 @@
 mod agent;
-mod power;
+pub mod power;
 mod state;
 mod tray;
 
 use agent::{spawn_hook_server, AgentDetector, HookRegistry};
 use power::{
-    apply_lid_actions, lid::LidMonitor, read_system_power_info, set_system_keep_awake,
+    apply_lid_actions, authorize_closed_lid, current_platform, is_closed_lid_authorized,
+    lid::LidMonitor, read_system_power_info, revoke_closed_lid, set_system_keep_awake,
     snapshot_lid_action, trigger_system_sleep, PowerSource,
 };
 use serde::Deserialize;
@@ -32,6 +33,7 @@ pub struct SettingsPatch {
     pub agent_targets: Option<Vec<String>>,
     pub tray_visible: Option<bool>,
     pub language: Option<String>,
+    pub macos_closed_lid_enabled: Option<bool>,
 }
 
 #[tauri::command]
@@ -57,7 +59,7 @@ fn get_status(shared: tauri::State<'_, SharedApp>) -> EngineStatus {
         sleep_countdown_secs: None,
         last_notice: guard.last_notice.clone(),
         config: guard.config.clone(),
-        platform: power::current_platform().to_string(),
+        platform: current_platform().to_string(),
         closed_lid_authorized: guard.closed_lid_authorized,
     }
 }
@@ -83,40 +85,67 @@ fn set_power_mode(
     Ok(run_immediate_sync(&app))
 }
 
+fn apply_settings_patch(
+    guard: &mut RuntimeState,
+    patch: SettingsPatch,
+    probed_authorized: Option<bool>,
+) -> Option<bool> {
+    let mut tray_changed: Option<bool> = None;
+    if let Some(grace) = patch.grace_period_secs {
+        guard.config.grace_period_secs = grace.clamp(10, 1800);
+    }
+    if let Some(floor) = patch.battery_safety_floor {
+        guard.config.battery_safety_floor = floor.clamp(5, 50);
+    }
+    if let Some(targets) = patch.agent_targets {
+        guard.config.agent_targets = targets
+            .into_iter()
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+    }
+    if let Some(visible) = patch.tray_visible {
+        if guard.config.tray_visible != visible {
+            guard.config.tray_visible = visible;
+            tray_changed = Some(visible);
+        }
+    }
+    if let Some(lang) = patch.language {
+        if lang == "en" || lang == "ko" {
+            guard.config.language = lang;
+        }
+    }
+    if let Some(enabled) = patch.macos_closed_lid_enabled {
+        guard.config.macos_closed_lid_enabled = enabled;
+        let authorized = probed_authorized.unwrap_or(guard.closed_lid_authorized);
+        guard.refresh_closed_lid_capability(authorized);
+        if !enabled || authorized {
+            guard.last_notice = None;
+        }
+    }
+    tray_changed
+}
+
 #[tauri::command]
-fn update_settings(
+async fn update_settings(
     app: AppHandle,
     shared: tauri::State<'_, SharedApp>,
     patch: SettingsPatch,
 ) -> Result<EngineStatus, String> {
-    let mut tray_changed: Option<bool> = None;
-    let cfg_to_save = {
+    let probed_authorized = if patch.macos_closed_lid_enabled == Some(true) {
+        Some(
+            tauri::async_runtime::spawn_blocking(is_closed_lid_authorized)
+                .await
+                .unwrap_or(false),
+        )
+    } else {
+        None
+    };
+
+    let (tray_changed, cfg_to_save) = {
         let mut guard = lock_state(&shared);
-        if let Some(grace) = patch.grace_period_secs {
-            guard.config.grace_period_secs = grace.clamp(10, 1800);
-        }
-        if let Some(floor) = patch.battery_safety_floor {
-            guard.config.battery_safety_floor = floor.clamp(5, 50);
-        }
-        if let Some(targets) = patch.agent_targets {
-            guard.config.agent_targets = targets
-                .into_iter()
-                .map(|t| t.trim().to_lowercase())
-                .filter(|t| !t.is_empty())
-                .collect();
-        }
-        if let Some(visible) = patch.tray_visible {
-            if guard.config.tray_visible != visible {
-                guard.config.tray_visible = visible;
-                tray_changed = Some(visible);
-            }
-        }
-        if let Some(lang) = patch.language {
-            if lang == "en" || lang == "ko" {
-                guard.config.language = lang;
-            }
-        }
-        guard.config.clone()
+        let tray_changed = apply_settings_patch(&mut guard, patch, probed_authorized);
+        (tray_changed, guard.config.clone())
     };
     cfg_to_save.save()?;
 
@@ -124,6 +153,68 @@ fn update_settings(
         tray::set_tray_visibility(&app, visible);
     }
 
+    Ok(run_immediate_sync(&app))
+}
+
+#[tauri::command]
+async fn authorize_macos_closed_lid(
+    app: AppHandle,
+    shared: tauri::State<'_, SharedApp>,
+) -> Result<EngineStatus, String> {
+    tauri::async_runtime::spawn_blocking(authorize_closed_lid)
+        .await
+        .map_err(|e| format!("Authorization task failed: {e}"))??;
+
+    let authorized = tauri::async_runtime::spawn_blocking(is_closed_lid_authorized)
+        .await
+        .unwrap_or(false);
+    if !authorized {
+        return Err(
+            "Sudoers rule installed, but non-interactive sudo verification failed".to_string(),
+        );
+    }
+
+    let cfg_to_save = {
+        let mut guard = lock_state(&shared);
+        guard.config.macos_closed_lid_enabled = true;
+        guard.refresh_closed_lid_capability(true);
+        guard.last_notice = None;
+        guard.config.clone()
+    };
+    cfg_to_save.save()?;
+    Ok(run_immediate_sync(&app))
+}
+
+#[tauri::command]
+async fn revoke_macos_closed_lid(
+    app: AppHandle,
+    shared: tauri::State<'_, SharedApp>,
+) -> Result<EngineStatus, String> {
+    let snap = {
+        let guard = lock_state(&shared);
+        guard.config.lid_snapshot.clone()
+    };
+    if let Some(snap) = snap {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            apply_lid_actions(snap.original_ac, snap.original_dc)
+        })
+        .await;
+    }
+
+    tauri::async_runtime::spawn_blocking(revoke_closed_lid)
+        .await
+        .map_err(|e| format!("Revoke task failed: {e}"))??;
+
+    let cfg_to_save = {
+        let mut guard = lock_state(&shared);
+        guard.config.macos_closed_lid_enabled = false;
+        guard.config.lid_snapshot = None;
+        guard.lid_override_source = None;
+        guard.refresh_closed_lid_capability(false);
+        guard.last_notice = None;
+        guard.config.clone()
+    };
+    cfg_to_save.save()?;
     Ok(run_immediate_sync(&app))
 }
 
@@ -214,11 +305,40 @@ fn execute_lid_sync_unlocked(shared: &SharedApp, should_override: bool, source: 
         override_source,
     } = op
     {
-        if apply_lid_actions(ac, dc).is_ok() {
-            let mut guard = lock_state(shared);
-            guard.lid_override_source = override_source;
-        }
+        let result = apply_lid_actions(ac, dc);
+        let mut guard = lock_state(shared);
+        handle_lid_write_result(&mut guard, override_source, result, current_platform());
     }
+}
+
+fn handle_lid_write_result(
+    guard: &mut RuntimeState,
+    override_source: Option<PowerSource>,
+    result: Result<(), String>,
+    platform: &str,
+) {
+    match result {
+        Ok(()) => {
+            guard.lid_override_source = override_source;
+            if override_source.is_none()
+                && guard.last_notice.as_deref() == Some("closed_lid_restore_failed")
+            {
+                guard.last_notice = None;
+            }
+        }
+        Err(_) if platform == "macos" => {
+            guard.record_lid_write_failure(override_source.is_some());
+        }
+        Err(_) => {}
+    }
+}
+
+fn should_restore_lid_on_startup(
+    has_snapshot: bool,
+    active_mode: PowerMode,
+    closed_lid_capable: bool,
+) -> bool {
+    has_snapshot && (active_mode == PowerMode::Default || !closed_lid_capable)
 }
 
 fn is_popover_visible(app: &AppHandle) -> bool {
@@ -268,7 +388,7 @@ fn run_immediate_sync(app: &AppHandle) -> EngineStatus {
             sleep_countdown_secs: decision.sleep_countdown_secs,
             last_notice: guard.last_notice.clone(),
             config: guard.config.clone(),
-            platform: power::current_platform().to_string(),
+            platform: current_platform().to_string(),
             closed_lid_authorized: guard.closed_lid_authorized,
         };
         guard.last_status = Some(status.clone());
@@ -363,7 +483,7 @@ fn start_background_engine(app: AppHandle) {
                     sleep_countdown_secs: decision.sleep_countdown_secs,
                     last_notice: guard.last_notice.clone(),
                     config: guard.config.clone(),
-                    platform: power::current_platform().to_string(),
+                    platform: current_platform().to_string(),
                     closed_lid_authorized: guard.closed_lid_authorized,
                 };
                 guard.last_status = Some(status.clone());
@@ -411,6 +531,8 @@ pub fn run() {
             get_status,
             set_power_mode,
             update_settings,
+            authorize_macos_closed_lid,
+            revoke_macos_closed_lid,
             cancel_sleep_countdown,
             hide_popover,
             quit_app,
@@ -418,14 +540,21 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // Crash recovery: if a previous run left a lid snapshot while in Default mode, restore it
+            #[cfg(target_os = "macos")]
+            app.set_dock_visibility(!initial_tray_visible);
+
+            // Crash recovery: if a previous run left a lid snapshot while in Default mode
+            // or when closed-lid override is not enabled/authorized, restore it
             {
                 let shared = app.state::<SharedApp>();
                 let mut guard = lock_state(&shared);
                 let power = read_system_power_info();
-                if guard.config.mode_for(power.source) == PowerMode::Default
-                    && guard.config.lid_snapshot.is_some()
-                {
+                let active_mode = guard.config.mode_for(power.source);
+                if should_restore_lid_on_startup(
+                    guard.config.lid_snapshot.is_some(),
+                    active_mode,
+                    guard.closed_lid_capable,
+                ) {
                     guard.restore_lid_snapshot();
                 }
             }
@@ -445,6 +574,7 @@ pub fn run() {
                             .tray_visible;
                         if tray_visible {
                             if let Some(w) = win_handle.get_webview_window("main") {
+                                tray::record_focus_loss_hide();
                                 let _ = w.hide();
                             }
                         }
@@ -489,4 +619,130 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_patch_deserializes_macos_closed_lid_optionally() {
+        let with_flag: SettingsPatch =
+            serde_json::from_str(r#"{"macosClosedLidEnabled": true}"#).unwrap();
+        assert_eq!(with_flag.macos_closed_lid_enabled, Some(true));
+
+        let legacy_patch: SettingsPatch =
+            serde_json::from_str(r#"{"gracePeriodSecs": 120}"#).unwrap();
+        assert_eq!(legacy_patch.macos_closed_lid_enabled, None);
+    }
+
+    #[test]
+    fn apply_settings_patch_updates_closed_lid_capability_and_clears_notice_when_disabled() {
+        let mut st = RuntimeState::new();
+        st.closed_lid_authorized = true;
+        st.closed_lid_capable = true;
+        st.config.macos_closed_lid_enabled = true;
+        st.last_notice = Some("closed_lid_restore_failed".to_string());
+
+        let disable_patch: SettingsPatch =
+            serde_json::from_str(r#"{"macosClosedLidEnabled": false}"#).unwrap();
+        let tray_changed = apply_settings_patch(&mut st, disable_patch, None);
+        assert_eq!(tray_changed, None);
+        assert!(!st.config.macos_closed_lid_enabled);
+        assert!(!st.closed_lid_capable);
+        assert!(st.closed_lid_authorized);
+        assert_eq!(st.last_notice, None);
+
+        let enable_patch: SettingsPatch =
+            serde_json::from_str(r#"{"macosClosedLidEnabled": true}"#).unwrap();
+        apply_settings_patch(&mut st, enable_patch, Some(true));
+        assert!(st.config.macos_closed_lid_enabled);
+        assert!(st.closed_lid_authorized);
+        assert_eq!(
+            st.closed_lid_capable,
+            current_platform() == "macos" || current_platform() == "windows"
+        );
+    }
+
+    #[test]
+    fn crash_recovery_restores_in_default_mode_or_when_closed_lid_incapable() {
+        assert!(!should_restore_lid_on_startup(
+            false,
+            PowerMode::Default,
+            false
+        ));
+        assert!(should_restore_lid_on_startup(
+            true,
+            PowerMode::Default,
+            true
+        ));
+        assert!(should_restore_lid_on_startup(
+            true,
+            PowerMode::AlwaysOn,
+            false
+        ));
+        assert!(!should_restore_lid_on_startup(
+            true,
+            PowerMode::AlwaysOn,
+            true
+        ));
+        assert!(!should_restore_lid_on_startup(
+            true,
+            PowerMode::AgentAware,
+            true
+        ));
+    }
+
+    #[test]
+    fn handle_lid_write_result_handles_macos_failures_retries_and_windows_noops() {
+        let mut st = RuntimeState::new();
+        st.closed_lid_authorized = true;
+        st.closed_lid_capable = true;
+
+        // Failed macOS override sets closed_lid_auth_required and clears capability
+        handle_lid_write_result(
+            &mut st,
+            Some(PowerSource::Ac),
+            Err("sudo failed".into()),
+            "macos",
+        );
+        assert!(!st.closed_lid_authorized);
+        assert!(!st.closed_lid_capable);
+        assert_eq!(st.lid_override_source, None);
+        assert_eq!(st.last_notice.as_deref(), Some("closed_lid_auth_required"));
+
+        // Failed macOS restore preserves lid_override_source for retry and sets restore_failed
+        st.closed_lid_authorized = true;
+        st.closed_lid_capable = true;
+        st.lid_override_source = Some(PowerSource::Dc);
+        handle_lid_write_result(&mut st, None, Err("sudo failed".into()), "macos");
+        assert_eq!(st.lid_override_source, Some(PowerSource::Dc));
+        assert_eq!(st.last_notice.as_deref(), Some("closed_lid_restore_failed"));
+
+        // Subsequent restore retry success clears closed_lid_restore_failed and override source
+        handle_lid_write_result(&mut st, None, Ok(()), "macos");
+        assert_eq!(st.lid_override_source, None);
+        assert_eq!(st.last_notice, None);
+
+        // Successful restore preserves unrelated sleep notices such as battery_floor_sleep
+        st.lid_override_source = Some(PowerSource::Dc);
+        st.last_notice = Some("battery_floor_sleep".to_string());
+        handle_lid_write_result(&mut st, None, Ok(()), "macos");
+        assert_eq!(st.lid_override_source, None);
+        assert_eq!(st.last_notice.as_deref(), Some("battery_floor_sleep"));
+
+        // Windows failures remain silent and do not toggle closed-lid capability flags
+        st.closed_lid_authorized = true;
+        st.closed_lid_capable = true;
+        st.last_notice = None;
+        handle_lid_write_result(
+            &mut st,
+            Some(PowerSource::Ac),
+            Err("powercfg failed".into()),
+            "windows",
+        );
+        assert!(st.closed_lid_authorized);
+        assert!(st.closed_lid_capable);
+        assert_eq!(st.last_notice, None);
+    }
 }
