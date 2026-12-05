@@ -1,6 +1,9 @@
 pub mod lid;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod pmset_parse;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod powercfg_parse;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod sudoers;
 
 #[cfg(windows)]
@@ -171,18 +174,20 @@ pub fn authorize_closed_lid() -> Result<(), String> {
     }
 }
 
-/// Revoke closed-lid authorization (removes `/etc/sudoers.d/power-manger` on macOS).
-pub fn revoke_closed_lid() -> Result<(), String> {
+/// Revoke closed-lid authorization (removes `/etc/sudoers.d/power-manger` on macOS,
+/// optionally restoring `pmset -a disablesleep <0|1>` inside the same admin script).
+pub fn revoke_closed_lid(restore_disablesleep: Option<u32>) -> Result<(), String> {
     #[cfg(windows)]
     {
-        windows::revoke_closed_lid()
+        windows::revoke_closed_lid(restore_disablesleep)
     }
     #[cfg(target_os = "macos")]
     {
-        macos::revoke_closed_lid()
+        macos::revoke_closed_lid(restore_disablesleep)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = restore_disablesleep;
         Ok(())
     }
 }

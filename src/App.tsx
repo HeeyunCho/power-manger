@@ -146,20 +146,23 @@ export default function App() {
     if (!status || closedLidBusy) return;
     const enabling = !status.config.macosClosedLidEnabled;
     if (enabling && !status.closedLidAuthorized) {
-      await runClosedLidCommand("authorize_macos_closed_lid");
+      await handleAuthorizeClosedLid();
       return;
     }
     setClosedLidBusy(true);
+    let reauthNeeded = false;
     try {
       const updated = await handlePatchSettings({
         macosClosedLidEnabled: enabling,
       });
-      if (enabling && updated && !updated.closedLidAuthorized) {
-        await runClosedLidCommand("authorize_macos_closed_lid");
-        return;
-      }
+      reauthNeeded = Boolean(
+        enabling && updated && !updated.closedLidAuthorized
+      );
     } finally {
       setClosedLidBusy(false);
+    }
+    if (reauthNeeded) {
+      await handleAuthorizeClosedLid();
     }
   };
 
@@ -250,7 +253,7 @@ export default function App() {
                 </span>
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                {t.lidProtected}
+                {status.lidOverrideActive ? t.lidProtected : t.screenNormal}
               </div>
             </div>
           </div>

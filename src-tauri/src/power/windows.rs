@@ -163,6 +163,6 @@ pub fn authorize_closed_lid() -> Result<(), String> {
 }
 
 /// No-op on Windows.
-pub fn revoke_closed_lid() -> Result<(), String> {
+pub fn revoke_closed_lid(_restore_disablesleep: Option<u32>) -> Result<(), String> {
     Ok(())
 }

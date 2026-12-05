@@ -163,6 +163,10 @@ export type Strings = Record<keyof typeof translations.en, string>;
 
 const macOverrides: Record<Lang, Partial<Strings>> = {
   en: {
+    tipAgentAware:
+      "Keep Mac awake while an AI agent is actively running (and when folded if Closed-Lid Override is enabled in Settings, or on AC + external display). Automatically sleeps after the grace period once tasks finish.",
+    tipAlwaysOn:
+      "Keep Mac awake at all times regardless of agent activity (and when folded if Closed-Lid Override is enabled in Settings, or on AC + external display).",
     tipDefault: "Restore macOS default power and sleep behavior.",
     tipTrayToggleOn:
       "Menu bar icon is ON. Click to hide it (window will appear in Dock instead).",
@@ -175,6 +179,10 @@ const macOverrides: Record<Lang, Partial<Strings>> = {
     quitApp: "Quit & Restore macOS Defaults",
   },
   ko: {
+    tipAgentAware:
+      "에이전트가 작업 중일 때 켜진 상태를 유지하고, 작업이 끝나면 유예 시간 후 자동으로 절전합니다. (외부 모니터 없이 덮은 상태 유지는 설정에서 덮개 닫힘 절전 방지를 켜야 합니다.)",
+    tipAlwaysOn:
+      "에이전트 실행 여부와 관계없이 항상 켜진 상태를 유지합니다. (외부 모니터 없이 덮은 상태 유지는 설정에서 덮개 닫힘 절전 방지를 켜야 합니다.)",
     tipDefault: "macOS 기본 전원 및 잠자기 설정으로 복원합니다.",
     tipTrayToggleOn:
       "메뉴 막대 아이콘 켜짐. 클릭하면 숨기고 Dock에 표시합니다.",

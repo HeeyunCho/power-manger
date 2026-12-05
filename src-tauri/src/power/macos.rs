@@ -469,9 +469,20 @@ pub fn authorize_closed_lid() -> Result<(), String> {
     result
 }
 
-/// Remove `/etc/sudoers.d/power-manger` via a single native macOS admin prompt.
-pub fn revoke_closed_lid() -> Result<(), String> {
-    let script = format!("/bin/rm -f '{SUDOERS_PATH}'");
+fn revoke_admin_script(restore_disablesleep: Option<u32>) -> String {
+    match restore_disablesleep {
+        Some(val) => {
+            let target = if val == 1 { 1 } else { 0 };
+            format!("/usr/bin/pmset -a disablesleep {target} && /bin/rm -f '{SUDOERS_PATH}'")
+        }
+        None => format!("/bin/rm -f '{SUDOERS_PATH}'"),
+    }
+}
+
+/// Remove `/etc/sudoers.d/power-manger` via a single native macOS admin prompt,
+/// optionally restoring `pmset -a disablesleep` right before removing the sudoers rule.
+pub fn revoke_closed_lid(restore_disablesleep: Option<u32>) -> Result<(), String> {
+    let script = revoke_admin_script(restore_disablesleep);
     run_admin_shell_script(&script)
 }
 
@@ -526,5 +537,21 @@ mod tests {
     #[test]
     fn is_closed_lid_authorized_is_non_interactive() {
         let _ = is_closed_lid_authorized();
+    }
+
+    #[test]
+    fn revoke_admin_script_restores_pmset_only_when_requested() {
+        assert_eq!(
+            revoke_admin_script(None),
+            "/bin/rm -f '/etc/sudoers.d/power-manger'"
+        );
+        assert_eq!(
+            revoke_admin_script(Some(0)),
+            "/usr/bin/pmset -a disablesleep 0 && /bin/rm -f '/etc/sudoers.d/power-manger'"
+        );
+        assert_eq!(
+            revoke_admin_script(Some(1)),
+            "/usr/bin/pmset -a disablesleep 1 && /bin/rm -f '/etc/sudoers.d/power-manger'"
+        );
     }
 }

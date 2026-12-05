@@ -50,6 +50,7 @@ jobs:
           args: --bundles nsis,msi
 
   build-macos:
+    needs: build-windows
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

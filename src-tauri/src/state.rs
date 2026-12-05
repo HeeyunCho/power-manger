@@ -130,6 +130,7 @@ pub struct RuntimeState {
     pub last_status: Option<EngineStatus>,
     pub closed_lid_authorized: bool,
     pub closed_lid_capable: bool,
+    pub lid_revoke_in_progress: bool,
 }
 
 fn compute_closed_lid_capable(config: &AppConfig, authorized: bool) -> bool {
@@ -161,6 +162,7 @@ impl RuntimeState {
             last_status: None,
             closed_lid_authorized,
             closed_lid_capable,
+            lid_revoke_in_progress: false,
         }
     }
 
@@ -190,6 +192,9 @@ impl RuntimeState {
         should_override: bool,
         current_source: PowerSource,
     ) -> LidWriteOp {
+        if self.lid_revoke_in_progress {
+            return LidWriteOp::None;
+        }
         let effective_override = should_override && self.closed_lid_capable;
         let desired_source = if effective_override {
             Some(current_source)
@@ -218,6 +223,7 @@ impl RuntimeState {
         }
     }
 
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn restore_lid_snapshot(&mut self) {
         if let Some(snap) = &self.config.lid_snapshot {
             let _ = apply_lid_actions(snap.original_ac, snap.original_dc);
@@ -226,7 +232,10 @@ impl RuntimeState {
     }
 
     pub fn needs_lid_snapshot(&self, should_override: bool) -> bool {
-        should_override && self.closed_lid_capable && self.config.lid_snapshot.is_none()
+        !self.lid_revoke_in_progress
+            && should_override
+            && self.closed_lid_capable
+            && self.config.lid_snapshot.is_none()
     }
 
     pub fn set_lid_snapshot(&mut self, snap: LidActionSnapshot) {
@@ -547,5 +556,20 @@ mod tests {
                 override_source: None
             }
         );
+    }
+
+    #[test]
+    fn lid_revoke_in_progress_suppresses_snapshot_and_lid_sync() {
+        let mut st = RuntimeState::new();
+        st.closed_lid_capable = true;
+        st.lid_revoke_in_progress = true;
+        assert!(!st.needs_lid_snapshot(true));
+
+        st.config.lid_snapshot = Some(LidActionSnapshot {
+            scheme_guid: "macos-pmset".into(),
+            original_ac: 1,
+            original_dc: 1,
+        });
+        assert_eq!(st.plan_lid_sync(true, PowerSource::Ac), LidWriteOp::None);
     }
 }
